@@ -93,7 +93,7 @@ import bowlcore                                            # noqa: E402
 from warcutil import WarcWriter, SOFTWARE, fetch_zstd_dict_meta  # noqa: E402
 
 ###########################################################################
-VERSION = "20261202.03"
+VERSION = "20261202.04"
 USER_AGENT = bowlcore.UA
 OPERATOR = "Archive Team"
 TRACKER_ID = "bowlroll"

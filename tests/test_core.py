@@ -88,11 +88,18 @@ def test_parse_init_on_profile_page():
 
 
 def test_is_not_found():
+    # an id that never existed lands on /errors/404.html; an id that existed
+    # but was deleted by its uploader lands on the distinct /file/deleted
+    # tombstone instead -- both found live, by random-sampling the id space
+    # for this session's corpus-size estimate (most "found" samples with no
+    # parseable detail turned out to be this second case, not a 404)
     assert bowlcore.is_not_found(404, None)
     assert bowlcore.is_not_found(302, "https://bowlroll.net/errors/404.html")
+    assert bowlcore.is_not_found(302, "https://bowlroll.net/file/deleted")
     assert not bowlcore.is_not_found(200, "https://bowlroll.net/file/1")
-    print("test_core: is_not_found recognizes both a bare 404 and the "
-          "302-to-/errors/404.html a deleted file actually returns")
+    print("test_core: is_not_found recognizes a bare 404, a never-existed "
+          "id's redirect to /errors/404.html, and a deleted file's "
+          "redirect to the distinct /file/deleted tombstone")
 
 
 def _fake_request_table(table):
@@ -234,6 +241,10 @@ def test_archive_file_needs_key_is_not_attempted():
              "application/json"),
         "https://bowlroll.net/api/file/2/into-files":
             (200, {"status": "success", "into_files": []}, "application/json"),
+        # empty message/comments -> the fallback checks the uploader's own
+        # account bio too; also empty, so still no password to find
+        "https://bowlroll.net/api/user/771977/message":
+            (200, {"status": "success", "message": ""}, "application/json"),
         # deliberately NOT stubbing download-check: if archive_file tried it
         # anyway, the request table lookup would raise and fail this test
     }
@@ -365,6 +376,73 @@ def test_archive_file_uses_extracted_password():
     assert posted and posted[0].get("download_key") == "betaMiku4"
     print("test_core: archive_file uses an extracted password in the "
           "download-check POST and succeeds")
+
+
+def _needs_key_table(fid, uploader_id, message, comments, uploader_message):
+    page = (FAKE_PAGE.replace('data-id="329670"', 'data-id="%s"' % fid)
+           .replace('data-download_key="false"', 'data-download_key="true"')
+           .replace('data-user_id="771977"', 'data-user_id="%s"' % uploader_id)
+           ).encode("utf-8")
+    return {
+        "https://bowlroll.net/file/%s" % fid: (200, page, "text/html"),
+        "https://storage-file-image.bowlroll.net/storage/TOKEN123":
+            (200, b"\xff\xd8\xff\xe0FAKEJPEG", "image/jpeg"),
+        "https://bowlroll.net/api/file/%s/message" % fid:
+            (200, {"status": "success", "message": message}, "application/json"),
+        "https://bowlroll.net/api/file/%s/tags" % fid:
+            (200, {"status": "success", "tags": []}, "application/json"),
+        "https://bowlroll.net/api/file/%s/comments" % fid:
+            (200, {"status": "success", "comments": comments, "next_flag": 0},
+             "application/json"),
+        "https://bowlroll.net/api/file/%s/into-files" % fid:
+            (200, {"status": "success", "into_files": []}, "application/json"),
+        "https://bowlroll.net/api/user/%s/message" % uploader_id:
+            (200, {"status": "success", "message": uploader_message},
+             "application/json"),
+        "https://bowlroll.net/api/file/%s/download-check" % fid:
+            (200, {"status": "success",
+                  "url": "https://bowlroll.net/file/%s/download-execution/x" % fid},
+             "application/json"),
+        "https://bowlroll.net/file/%s/download-execution/x" % fid:
+            (200, b"PK\x03\x04KEYEDZIP", "application/zip"),
+    }
+
+
+def test_archive_file_finds_password_in_comment():
+    # ArchiveTeam's Uploader.jp precedent names a comment as one of the real
+    # places a published password turns up -- the file's own empty
+    # description must not stop the comments from being checked too
+    table = _needs_key_table("4", "771977", "", [{"comment": "DLキー： ar844775"}], "")
+    real = bowlcore.http_request
+    bowlcore.http_request = _fake_request_table(table)
+    try:
+        rec = bowlcore.archive_file("4", tempfile.mkdtemp(), warc=None, delay=0,
+                                    log=lambda *_: None)
+    finally:
+        bowlcore.http_request = real
+    assert rec["password_extracted"] is True
+    assert rec["download"]["ok"] is True
+    print("test_core: archive_file finds a published password in a "
+          "comment when the file's own description has none")
+
+
+def test_archive_file_finds_password_in_uploader_bio():
+    # the Uploader.jp precedent's third named place: the uploader's own
+    # account description -- only checked (one extra request) once the
+    # file's own description and comments have both come up empty
+    table = _needs_key_table("5", "999", "", [], "Pass nyannyan")
+    real = bowlcore.http_request
+    bowlcore.http_request = _fake_request_table(table)
+    try:
+        rec = bowlcore.archive_file("5", tempfile.mkdtemp(), warc=None, delay=0,
+                                    log=lambda *_: None)
+    finally:
+        bowlcore.http_request = real
+    assert rec["password_extracted"] is True
+    assert rec["download"]["ok"] is True
+    print("test_core: archive_file falls back to the uploader's own "
+          "account description when the file's description and comments "
+          "have no published password")
 
 
 def test_archive_file_session_fallback():
@@ -680,6 +758,8 @@ def main():
     test_extract_public_password()
     test_extract_outlinks()
     test_archive_file_uses_extracted_password()
+    test_archive_file_finds_password_in_comment()
+    test_archive_file_finds_password_in_uploader_bio()
     test_archive_file_session_fallback()
     test_http_request_does_not_redact_cookie()
     test_archive_file_not_found()

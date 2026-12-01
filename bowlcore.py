@@ -228,7 +228,14 @@ def parse_title(html):
 
 
 def is_not_found(status, final_url):
-    return status == 404 or (final_url or "").endswith("/errors/404.html")
+    """True for both ways a file/user id can be unreachable: an id that never
+    existed (302s to /errors/404.html) and a file that existed but was
+    deleted by its uploader (302s to the distinct /file/deleted tombstone --
+    confirmed by random-sampling the id space: most samples that returned
+    200 with no parseable detail were this case, not a 404)."""
+    final_url = final_url or ""
+    return (status == 404 or final_url.endswith("/errors/404.html")
+            or final_url.endswith("/file/deleted"))
 
 
 # --------------------------------------------------------------------------
@@ -325,6 +332,20 @@ def extract_public_password(message):
         if NOT_A_PASSWORD_RE.match(candidate):
             continue
         return candidate
+    return None
+
+
+def find_published_password(texts):
+    """Try extract_public_password() against each text in turn, in order,
+    returning the first hit. Each candidate is checked independently (never
+    joined into one blob first) so that e.g. one unrelated comment
+    mentioning "followers only" can't suppress a real password published
+    elsewhere in the same file's description -- PRIVATE_HINT_RE only ever
+    disqualifies the single text it actually appears in."""
+    for text in texts:
+        password = extract_public_password(text)
+        if password:
+            return password
     return None
 
 
@@ -657,10 +678,35 @@ def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
     needs_key = init.get("download_key") == "true"
     password = None
     if needs_key:
-        password = extract_public_password((rec.get("message") or {}).get("message"))
+        # ArchiveTeam's Uploader.jp precedent (the operator's own citation
+        # for this feature) names three places a published password turns
+        # up: the file's own description, a comment, or the uploader's
+        # account description. The first two are already fetched above at
+        # zero extra cost; the third costs one more request, so it's only
+        # made when the first two came up empty -- live sampling (as part
+        # of this session's corpus-size estimate) found only 1/34 randomly
+        # sampled gated files had one in its own description, so this extra
+        # place is worth the one conditional request.
+        candidates = [(rec.get("message") or {}).get("message")]
+        candidates += [c.get("comment") for c in rec["comments"]]
+        password = find_published_password(candidates)
+        if not password:
+            uploader_id = init.get("user_id")
+            if uploader_id:
+                url = "%s/api/user/%s/message" % (BASE, uploader_id)
+                s, b, h = http_request(url)
+                _record(warc, "response", url, s, b, h, "application/json")
+                if s == 200:
+                    try:
+                        uploader_msg = json.loads(
+                            b.decode("utf-8", "replace")).get("message")
+                    except ValueError:
+                        uploader_msg = None
+                    password = extract_public_password(uploader_msg)
         rec["password_extracted"] = bool(password)
         if password:
-            log("  found a password published in the description; trying it")
+            log("  found a published password (description/comment/uploader "
+                "bio); trying it")
 
     if needs_key and not password:
         # No key to supply -- recorded, not attempted (attempting with a
