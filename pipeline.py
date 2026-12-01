@@ -4,7 +4,10 @@
 Item names (as handed out by the tracker):
 
     file:<id>    one file's page, description, tags, comments, related-file
-                 links, and its bytes IF an anonymous request is let through
+                 links, thumbnail image, and its bytes IF an anonymous
+                 request is let through
+    user:<id>    one uploader's profile page, bio fields, avatar image, and
+                 their profile page's own recent-uploads widget
 
 Every file on bowlroll.net can be VIEWED with no account, but DOWNLOADING one
 is gated per-file by its uploader (`download_control`: "public" -- anyone;
@@ -15,13 +18,14 @@ real files (the live latest-uploads feed, plus old low ids) found none set to
 not the exception.
 
 This pipeline does not implement bowlroll's login flow. It archives every
-file's public metadata unconditionally, and ATTEMPTS the real download-check
-endpoint anonymously for every file; when that succeeds (truly "public") the
-bytes are archived too, and when it doesn't, the file is recorded as gated --
-not retried with a guessed key, not worked around. Same rule the warrior's
-deviantart.com sibling project (da-archiver) follows: never bypass an access
-control. A future, explicitly-authorized logged-in pass (this project's
-items/, not this one) is a separate, later phase.
+file's and every profile's public metadata unconditionally, and ATTEMPTS the
+real download-check endpoint anonymously for every file; when that succeeds
+(truly "public") the bytes are archived too, and when it doesn't, the file is
+recorded as gated -- not retried with a guessed key, not worked around. Same
+rule the warrior's deviantart.com sibling project (da-archiver) follows:
+never bypass an access control. A future, explicitly-authorized logged-in
+pass that could reach more file bytes is a separate, later phase -- not
+something `bowlroll-items` (the seeder) implements either.
 
 ###########################################################################
 Deployment
@@ -77,7 +81,7 @@ import bowlcore                                            # noqa: E402
 from warcutil import WarcWriter, SOFTWARE, fetch_zstd_dict_meta  # noqa: E402
 
 ###########################################################################
-VERSION = "20261202.01"
+VERSION = "20261202.02"
 USER_AGENT = bowlcore.UA
 OPERATOR = "Archive Team"
 TRACKER_ID = "bowlroll"
@@ -149,16 +153,16 @@ class ResolveItem(SimpleTask):
             raise Exception("empty item_name")
         subitems = []
         for name in names:
-            m = re.match(r"^file:(\d+)$", name)
+            m = re.match(r"^(file|user):(\d+)$", name)
             if not m:
-                raise Exception("Unknown item type in %r (expected file:<id>)"
-                                % name)
-            subitems.append({"name": name, "id": m.group(1)})
+                raise Exception("Unknown item type in %r (expected file:<id> "
+                                "or user:<id>)" % name)
+            subitems.append({"name": name, "type": m.group(1), "id": m.group(2)})
         item["subitems"] = subitems
         item["item_count"] = len(subitems)
         item["item_value"] = subitems[0]["id"]
-        item.log_output("resolved %d item(s); first: file:%s"
-                 % (len(subitems), subitems[0]["id"]))
+        item.log_output("resolved %d item(s); first: %s"
+                 % (len(subitems), subitems[0]["name"]))
 
 
 class PrepareDirectories(SimpleTask):
@@ -187,6 +191,18 @@ class PrepareDirectories(SimpleTask):
         open("%(item_dir)s/%(warc_file_base)s_data.txt" % item, "w").close()
 
 
+def _result_summary(d):
+    rec = d["record"]
+    if d["type"] == "file":
+        return {"name": d["name"], "id": rec["id"],
+               "filename": (rec["details"] or {}).get("filename"),
+               "downloaded": (rec.get("download") or {}).get("ok"),
+               "bytes": rec.get("bytes"),
+               "has_thumbnail": bool(rec.get("thumbnail_path"))}
+    return {"name": d["name"], "id": rec["id"], "title": rec.get("title"),
+           "has_avatar": bool(rec.get("avatar_path"))}
+
+
 class ArchiveItem(SimpleTask):
     """The download stage: run bowlcore against every sub-item, write the
     per-item WARC. Failures are raised so seesaw retries the item and the
@@ -212,10 +228,11 @@ class ArchiveItem(SimpleTask):
         started = time.time()
         done, bad = [], []
         gated = 0
+        archive_fn = {"file": bowlcore.archive_file, "user": bowlcore.archive_profile}
         try:
             for sub in item["subitems"]:
                 try:
-                    rec = bowlcore.archive_file(
+                    rec = archive_fn[sub["type"]](
                         sub["id"], item["item_dir"], warc=warc,
                         delay=0.3, log=item.log_output)
                 except Exception as exc:
@@ -233,9 +250,9 @@ class ArchiveItem(SimpleTask):
                     item.log_output("  %s: %s" % (sub["name"], rec["status"]))
                     time.sleep(DELAY)
                     continue
-                if not (rec.get("download") or {}).get("ok"):
+                if sub["type"] == "file" and not (rec.get("download") or {}).get("ok"):
                     gated += 1
-                done.append({"name": sub["name"], "record": rec})
+                done.append({"name": sub["name"], "type": sub["type"], "record": rec})
                 time.sleep(DELAY)
         finally:
             warc.close()
@@ -265,10 +282,7 @@ class ArchiveItem(SimpleTask):
                 "pipeline_version": VERSION,
                 "archiver": SOFTWARE,
                 "seconds": round(time.time() - started, 2),
-                "results": [{"name": d["name"], "id": d["record"]["id"],
-                            "filename": (d["record"]["details"] or {}).get("filename"),
-                            "downloaded": (d["record"].get("download") or {}).get("ok"),
-                            "bytes": d["record"].get("bytes")} for d in done],
+                "results": [_result_summary(d) for d in done],
             }, default=str) + "\n")
 
         item.log_output("item complete: %d/%d archived (%d gated), %d failed, %.1fs"

@@ -9,4 +9,4 @@
 # `latest` drifts, and this project has never been built against it.
 FROM atdr.meo.ws/archiveteam/grab-base-df:latest
 
-LABEL version="20261202.01"
+LABEL version="20261202.02"

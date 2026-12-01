@@ -140,18 +140,22 @@ import warcutil                                             # noqa: E402
 
 def test_resolve():
     r = P.ResolveItem()
-    item = _Item(item_name="file:1\0file:2")
+    item = _Item(item_name="file:1\0user:2\0file:3")
     r.process(item)
-    assert item["item_count"] == 2
-    assert item["subitems"] == [{"name": "file:1", "id": "1"},
-                                {"name": "file:2", "id": "2"}]
+    assert item["item_count"] == 3
+    assert item["subitems"] == [
+        {"name": "file:1", "type": "file", "id": "1"},
+        {"name": "user:2", "type": "user", "id": "2"},
+        {"name": "file:3", "type": "file", "id": "3"},
+    ]
     bad = _Item(item_name="bogus:thing")
     try:
         r.process(bad)
         raise AssertionError("unknown item type was accepted")
     except Exception as exc:
         assert "Unknown item type" in str(exc)
-    print("test_pipeline: ResolveItem parses file:<id> items, rejects junk")
+    print("test_pipeline: ResolveItem parses file:<id> and user:<id> items "
+          "(mixed in one batch), rejects junk")
 
 
 def test_prepare_dirs():
@@ -227,6 +231,41 @@ def test_archive_item_mixed_gated():
         shutil.rmtree(tmp)
     print("test_pipeline: ArchiveItem archives a gated sub-item's metadata "
           "without its bytes, and still counts it as archived (not bad)")
+
+
+def test_archive_item_mixed_file_and_user():
+    """A batch can mix file:<id> and user:<id> sub-items; each dispatches to
+    its own bowlcore function, and "gated" only ever applies to files (a
+    profile has no download to gate)."""
+    tmp = tempfile.mkdtemp()
+    real_file, real_profile = bowlcore.archive_file, bowlcore.archive_profile
+
+    bowlcore.archive_file = lambda fid, d, warc=None, delay=0.0, log=print: {
+        "id": fid, "status": "archived", "details": {"filename": "x.zip"},
+        "download": {"ok": False, "reason": "login"}, "bytes": None,
+        "thumbnail_path": "/tmp/thumb.jpg"}
+    bowlcore.archive_profile = lambda uid, d, warc=None, delay=0.0, log=print: {
+        "id": uid, "status": "archived", "title": "Someone - BowlRoll",
+        "avatar_path": "/tmp/avatar.jpg"}
+    try:
+        item = _fake_item(tmp, name="file:1\0user:2")
+        P.ArchiveItem().process(item)
+        data_path = os.path.join(item["item_dir"], item["warc_file_base"] + "_data.txt")
+        manifest = json.loads(open(data_path).read())
+        assert manifest["archived"] == 2
+        assert manifest["gated"] == 1   # only the file, not the profile
+        by_name = {r["name"]: r for r in manifest["results"]}
+        assert by_name["file:1"]["filename"] == "x.zip"
+        assert by_name["file:1"]["has_thumbnail"] is True
+        assert by_name["user:2"]["title"] == "Someone - BowlRoll"
+        assert by_name["user:2"]["has_avatar"] is True
+        assert "filename" not in by_name["user:2"]
+    finally:
+        bowlcore.archive_file, bowlcore.archive_profile = real_file, real_profile
+        shutil.rmtree(tmp)
+    print("test_pipeline: ArchiveItem dispatches file:/user: sub-items to "
+          "their own bowlcore functions within one batch; gated only "
+          "applies to files")
 
 
 def test_archive_item_not_found_is_bad():
@@ -314,6 +353,7 @@ def main():
     test_resolve()
     test_prepare_dirs()
     test_archive_item_mixed_gated()
+    test_archive_item_mixed_file_and_user()
     test_archive_item_not_found_is_bad()
     test_setbadurls()
     test_movefiles()

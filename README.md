@@ -10,11 +10,13 @@ project covering this site.
 ## Scope: logged-out only
 
 Every file's page -- title, uploader, description, tags, comments,
-related-file links -- is visible to anyone with no account. **Downloading**
-the file itself is a separate, per-file permission the uploader sets
-(`download_control`): `public` (anyone), `login` (any account), `permission`
-(the uploader's individually-approved followers only), or
-`private`/`expired`/`limited` (nobody, or nobody more).
+related-file links, thumbnail, checksums -- and every uploader's profile
+page -- bio fields, avatar, their page's own recent-uploads widget -- is
+visible to anyone with no account. **Downloading** the file itself is a
+separate, per-file permission the uploader sets (`download_control`):
+`public` (anyone), `login` (any account), `permission` (the uploader's
+individually-approved followers only), or `private`/`expired`/`limited`
+(nobody, or nobody more).
 
 This pipeline does **not** implement bowlroll's login flow. It archives every
 file's metadata unconditionally, and genuinely attempts the real
@@ -48,7 +50,18 @@ GET  /api/file/<id>/tags            tags
 GET  /api/file/<id>/comments?page=N comments (paginated)
 GET  /api/file/<id>/into-files      related/linked files
 POST /api/file/<id>/download-check  -> {"url": "..."} iff anonymously allowed
+GET  /user/<id>                     profile page shell + embedded bio
+GET  /api/user/<id>/latest-files    the profile page's own recent-uploads
+                                     widget (capped -- see bowlcore.py)
 ```
+
+Both page shells also carry their illustration as a standard OpenGraph
+`<meta property="og:image">` tag -- the file's thumbnail, or the user's
+avatar (frequently hosted off-site entirely, on Twitter/Facebook/GitHub's own
+profile-picture proxy) -- fetched and archived the same as everything else.
+The file page's MD5/SHA1 checksums sit in a plain, static, readonly `<input>`
+(an earlier version of this project wrongly assumed they were JS-rendered
+and skipped them) and are scraped too.
 
 Every one of those is written to the per-item WARC as a real, HTTP-framed
 `response` record paired with a `request` record (status line, headers,
@@ -116,6 +129,7 @@ exercise the real network path:
 
 ```
 python3 -c "import bowlcore; print(bowlcore.archive_file('329670', '/tmp/out', log=print))"
+python3 -c "import bowlcore; print(bowlcore.archive_profile('771977', '/tmp/out', log=print))"
 ```
 
 ## Other problems
