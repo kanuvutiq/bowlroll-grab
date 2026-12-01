@@ -151,11 +151,16 @@ surfaced concretely by the random sampling done for §2:
 * **Outlinks were not collected at all** (unlike this project's
   deviantart.com sibling). Now collected from a file's description +
   comments and a profile's self-introduction + linked-site field, written
-  as a `.outlinks.txt` sidecar and a WARC `resource` record — not submitted
-  anywhere, since ArchiveTeam's URLTeam/`urls-grab` is populated from
-  curated files in `ArchiveTeam/urls-sources`, not a live per-grab API
-  (confirmed by research; the deviantart.com sibling reached and documents
-  the same conclusion).
+  as a `.outlinks.txt` sidecar and a WARC `resource` record, as candidates
+  for ArchiveTeam's **URLs** project (tracker `urls`; not the older,
+  unrelated URLTeam project). Not submitted there automatically: the real
+  path into that project is a manual, human step (compress the list,
+  upload via transfer.archivete.am with an IRC-issued token, share the
+  link in the URLs project's channel — there is no submission API this
+  pipeline could call), confirmed by checking that project's own wiki page,
+  not assumed; the deviantart.com sibling collects and documents its
+  outlinks the same way and doesn't submit them either (checked its code
+  directly, not just its docs).
 * **A profile's self-introduction text** (`GET /api/user/<id>/message`) was
   a real, working, previously-untraced endpoint, found while re-scanning
   the profile page's JS bundle for this sweep. Now fetched and recorded.

@@ -15,11 +15,15 @@ page -- bio fields, self-introduction text, avatar, their page's own
 recent-uploads widget and complete file listing -- is visible to anyone with
 no account, and archived unconditionally. External links found in a
 description, in comments, or in a profile's self-introduction/linked site
-are also collected (`outlinks` -- candidates for ArchiveTeam's URLTeam, see
-`bowlcore.extract_outlinks()`; nothing is actually submitted anywhere, since
-that project is populated from curated files in `ArchiveTeam/urls-sources`,
-not a live per-grab API -- this project's deviantart.com sibling reached the
-same conclusion). **Downloading** the file itself is a separate, per-file
+are also collected (`outlinks` -- candidates for ArchiveTeam's **URLs**
+project, tracker `urls`, IA collection `archiveteam_urls` -- not the
+older, unrelated URLTeam project -- see `bowlcore.extract_outlinks()`).
+Getting them into that project is a real, documented, but manual process
+(compress the list, upload via transfer.archivete.am with an IRC-issued
+token, share the link in the URLs project's own channel -- there is no
+submission API), which this pipeline does not do by itself; this project's
+deviantart.com sibling collects outlinks the same way and doesn't submit
+them either. **Downloading** the file itself is a separate, per-file
 permission the uploader sets (`download_control`): `public` (anyone), `login`
 (any account), `permission` (the uploader's individually-approved followers
 only), or `private`/`expired`/`limited` (nobody, or nobody more).
@@ -136,17 +140,21 @@ project's shared trained dictionary when available) is used when
 ### `robots.txt`, and why the download IS fetched anyway
 
 `https://bowlroll.net/robots.txt` disallows `/file/*/download-execution/`
-among a few login/logout paths. This pipeline never crawls that path as a
-generic link to follow -- the ONLY way it ever reaches a URL under it is the
-one, specific url the site's own `/download-check` endpoint hands back for
-the one, specific file currently being archived, exactly what clicking the
-real "Download" button does. That is categorically different from a crawler
-discovering and walking the path itself, which is what the Disallow exists to
-stop, and it is also this project's entire purpose (preserving the file
-itself, not just its page) -- identical in spirit to how real ArchiveTeam
-`wget-at` projects run with `-e robots=off` specifically to fetch the actual
-preservation target. Flagged here rather than silently decided either way;
-a real ArchiveTeam review should weigh in before this runs at scale.
+among a few login/logout paths. This pipeline fetches it anyway, and that is
+not a judgment call this project is making alone: [ArchiveTeam's own wiki
+policy](https://wiki.archiveteam.org/index.php?title=Robots.txt) is to
+disregard `robots.txt` for the most part, on the grounds that it is a
+standard built for search engines, not preservation, and real `wget-at`
+projects run with `-e robots=off` as a matter of course, not an exception.
+The Internet Archive reached the same conclusion for the same reason and
+has not honored `robots.txt` site-wide [since 2017](https://blog.archive.org/2017/04/17/robots-txt-meant-for-search-engines-dont-work-well-for-web-archives/).
+This project's own use of the path is additionally narrower than either of
+those general policies needs it to be: it is never crawled or walked as a
+generic link -- the only way it is ever reached is the one, specific url the
+site's own `/download-check` endpoint hands back for the one, specific file
+currently being archived, exactly what clicking the real "Download" button
+does, which is this project's entire purpose (preserving the file itself,
+not just its page).
 
 ### Before you run this: concurrency and IP visibility
 

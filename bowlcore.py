@@ -45,9 +45,15 @@ profile-picture proxy) -- fetched and archived the same as everything else.
 
 Plain external links found in a file's description/comments, or a user's
 self-introduction/linked site, are collected as `outlinks` -- candidates for
-ArchiveTeam's URLTeam/`urls-grab` project, which is populated from curated
-files in `ArchiveTeam/urls-sources`, not a live per-grab submission API, so
-nothing is actually sent anywhere (see extract_outlinks).
+ArchiveTeam's URLs project (tracker `urls`, IA collection `archiveteam_urls`;
+NOT the older, unrelated URLTeam project, which only archives URL-shortener
+mappings like bit.ly). Getting them INTO that project is a manual, human
+step (compress the list, upload via transfer.archivete.am using a token
+obtained from a channel op, then share the resulting link in the URLs
+project's own IRC channel -- there is no submission API), which this
+unattended pipeline cannot do by itself; see extract_outlinks for what is
+and isn't a candidate, and the sidecar/WARC resource record each one is
+written to.
 
 User ids are, like file ids, a bare sequential integer space starting at 1
 (confirmed by sampling low ids and the current frontier via
@@ -350,7 +356,8 @@ def find_published_password(texts):
 
 
 # --------------------------------------------------------------------------
-# outlinks: candidates for ArchiveTeam's URLTeam / urls-grab
+# outlinks: candidates for ArchiveTeam's URLs project (tracker `urls`, not
+# the unrelated URLTeam project)
 # --------------------------------------------------------------------------
 # bowlroll.net's own domains, including its two CDN hosts: links to these
 # resolve back onto bowlroll.net itself, which this archiver already covers
@@ -372,12 +379,15 @@ def extract_outlinks(texts):
     `texts`: an iterable of plain-text strings to scan (the caller decides
     which fields are in scope -- see archive_file/archive_profile).
 
-    This does NOT submit anywhere: ArchiveTeam's URLTeam/`urls-grab` is
-    populated from curated files in `ArchiveTeam/urls-sources`, not a live
-    per-grab submission API, so there is nothing to call (confirmed by
-    checking -- this project's deviantart.com sibling, da-archiver, reached
-    the same conclusion and documents it the same way). This only collects
-    candidates as a manifest/WARC sidecar for a human to curate later.
+    This does NOT submit anywhere by itself: there is no API, only a manual
+    process (compress a list, upload it via transfer.archivete.am with a
+    token from a channel op, post the resulting link in the URLs project's
+    own IRC channel -- see https://wiki.archiveteam.org/index.php/URLs "How
+    to help if you have lists of URLs"). This project's deviantart.com
+    sibling, da-archiver, collects outlinks the same way for the same
+    reason and does not submit them either (confirmed by checking its code,
+    not just its docs). This only collects candidates as a manifest/WARC
+    sidecar an operator could use to do that manual submission themselves.
     """
     seen, out = set(), []
     for text in texts:
