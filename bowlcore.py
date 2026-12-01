@@ -109,6 +109,16 @@ def http_request(url, method="GET", data=None, headers=None, retries=4,
     request_line = "%s %s HTTP/1.1" % (method, path)
     request_headers = ([("Host", parsed.netloc)] + list(hdrs.items())
                        + [("Accept-Encoding", "identity"), ("Connection", "close")])
+    # The WARC gets this: the real session value is never written into a
+    # public, permanent archive, even though it genuinely was sent on the
+    # wire -- recording THAT a session was used (header present, request
+    # made, response received) is the point; the literal secret is not.
+    # Applies to any caller of http_request, not just the session-download
+    # feature -- a deliberate blanket rule, not a one-off special case.
+    recorded_request_headers = [
+        (k, "[REDACTED]" if k.lower() in ("cookie", "authorization") else v)
+        for k, v in request_headers
+    ]
 
     last = None
     for attempt in range(retries):
@@ -134,7 +144,7 @@ def http_request(url, method="GET", data=None, headers=None, retries=4,
                 hd["__raw_head__"] = ("\r\n".join(lines) + "\r\n\r\n").encode(
                     "utf-8", "replace")
                 hd["__request_line__"] = request_line
-                hd["__request_headers__"] = request_headers
+                hd["__request_headers__"] = recorded_request_headers
                 hd["__final_url__"] = resp.geturl() if hasattr(resp, "geturl") else url
                 try:
                     hd["__ip__"] = resp.fp.raw._sock.getpeername()[0]
@@ -205,6 +215,76 @@ def is_not_found(status, final_url):
 
 
 # --------------------------------------------------------------------------
+# password-gated files: the ArchiveTeam uploader.jp precedent
+# (https://wiki.archiveteam.org/index.php/Uploader.jp) -- "Files can be put
+# behind a password, provided by the uploader next to where the URL is
+# pasted ('パス：XYZ', 'pass：XYZ'), also in the file comment or account
+# description." Confirmed real and common on bowlroll.net too by sampling
+# real file descriptions. This is not a bypass: the password is public
+# information the uploader chose to publish themselves, in the one place
+# anyone who finds the file is guaranteed to see -- not guessed,
+# brute-forced, or taken from anywhere the uploader didn't put it for this
+# purpose.
+#
+# Sampling real descriptions found the label is at least as often followed
+# by a REFERENCE to find the password elsewhere as by the literal password:
+#   literal (extract):   "Password/パスワード: betaMiku4"
+#                         "DLキー： ar844775"
+#   reference (do not):  "パスワードはこちらです http://nicovideo.jp/..."
+#                         "DLパスは公開画像に記載しています" (in an image)
+#                         "DL鍵：8桁数字＝動画番号+投稿日" (computed from a
+#                         video id/date -- not extractable at all)
+#   explicitly private:  "パスワードは相互フォロワー限定 http://privatter..."
+#                         (followers-only; must never be used even though a
+#                         link follows the label)
+# --------------------------------------------------------------------------
+PASSWORD_LABEL_RE = re.compile(
+    r"[*]{0,2}(?:Password|パスワード|パス|DL\s*[キ鍵]ー?|解凍パスワード|DLパス)[*]{0,2}"
+    r"[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=][^\S\n]*[*]{0,2}"
+    # Reject a url outright, in a lookahead, BEFORE the ASCII-word capture
+    # below gets a chance to run: that capture stops at the first ":" in
+    # "http://...", i.e. at "http" -- which would otherwise slip past a
+    # post-capture "starts with http" check entirely, since by then the
+    # "://" is gone.
+    r"(?!https?://)"
+    # ASCII only, deliberately: every literal password actually found while
+    # sampling real descriptions was plain ASCII alphanumeric. Allowing
+    # Japanese characters here was the one real miss while testing this
+    # against real samples: "DL鍵：8桁数字＝動画番号..." (a formula referring
+    # to an external video, not a password) matched as one until this was
+    # narrowed, because its text happens not to start with any of the
+    # NOT_A_PASSWORD_RE marker words below.
+    r"([A-Za-z0-9_-]{3,30})",
+    re.IGNORECASE)
+# A candidate immediately after the label that is actually a pointer
+# elsewhere, not a password -- checked against the label's own language, not
+# just a generic "looks like a word" test.
+NOT_A_PASSWORD_RE = re.compile(r"^(?:here|see|refer)$", re.IGNORECASE)
+PRIVATE_HINT_RE = re.compile(
+    r"フォロワー限定|相互フォロワー|限定公開|プライベート|DM(?:で|にて)|followers?[\s-]?only",
+    re.IGNORECASE)
+
+
+def extract_public_password(message):
+    """A password the uploader posted themselves, in plain text, in the
+    file's own description -- never guessed, never fetched from anywhere
+    else. Returns the password string, or None when nothing safely
+    extractable was found: a reference to another site/image/computed value,
+    or explicit followers-only language anywhere in the text, are both
+    treated as "no usable password" rather than guessed at."""
+    if not message:
+        return None
+    if PRIVATE_HINT_RE.search(message):
+        return None
+    for m in PASSWORD_LABEL_RE.finditer(message):
+        candidate = m.group(1)
+        if NOT_A_PASSWORD_RE.match(candidate):
+            continue
+        return candidate
+    return None
+
+
+# --------------------------------------------------------------------------
 # archiving one file
 # --------------------------------------------------------------------------
 def _record(warc, rtype, url, status, body, hdrs, ctype):
@@ -269,21 +349,29 @@ def fetch_comments_all(file_id, warc, log, delay):
     return comments
 
 
-def attempt_download(file_id, csrf_token, page_url, warc, log):
-    """POST download-check; anonymous requests never carry a download_key
-    (we have no way to know a gated file's key, and guessing one would be
-    exactly the kind of access-control bypass this project does not do).
+def attempt_download(file_id, csrf_token, page_url, warc, log,
+                     download_key=None, cookie=None):
+    """POST download-check. `download_key` is only ever a password the
+    uploader published themselves in the file's own description (see
+    extract_public_password) -- never guessed. `cookie`, when given, is an
+    operator-supplied bowlroll.net session, used ONLY for this request and
+    the direct file fetch that follows a success -- never for the page or
+    any other metadata fetch (see archive_file).
 
     Returns (ok, detail): `ok` True with a direct url, or False with a short
     machine-readable reason (`"login"`, `"permission"`, `"private"`,
     `"expired"`, `"limited"`, or `"unknown"`/the raw status otherwise).
     """
     url = "%s/api/file/%s/download-check" % (BASE, file_id)
-    status, body, hdrs = http_request(
-        url, method="POST", data={"csrf_token": csrf_token},
-        headers={"X-Requested-With": "XMLHttpRequest",
-                "Accept": "application/json, text/javascript, */*; q=0.01",
-                "Referer": page_url, "Origin": BASE})
+    data = {"csrf_token": csrf_token}
+    if download_key:
+        data["download_key"] = download_key
+    headers = {"X-Requested-With": "XMLHttpRequest",
+              "Accept": "application/json, text/javascript, */*; q=0.01",
+              "Referer": page_url, "Origin": BASE}
+    if cookie:
+        headers["Cookie"] = cookie
+    status, body, hdrs = http_request(url, method="POST", data=data, headers=headers)
     _record(warc, "response", url, status, body, hdrs,
            "application/json" if status == 200 else "text/html")
     if status != 200:
@@ -297,13 +385,87 @@ def attempt_download(file_id, csrf_token, page_url, warc, log):
     return False, "no_url_in_response"
 
 
-def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print):
-    """Archive everything public about one file, and its bytes if an
-    anonymous download is actually let through. Returns a manifest dict.
+def mint_authenticated_csrf_token(file_id, cookie, log):
+    """Fetch the file page WITH the session cookie attached, purely to read
+    off a csrf_token that matches that authenticated session (bowlroll's
+    csrf tokens are session-bound: confirmed by testing a token scraped from
+    an anonymous fetch against an authenticated download-check -- 403,
+    every time, only a token from a cookie-bearing fetch of the same page
+    works). This fetch is deliberately NOT passed a `warc` and nothing it
+    returns is kept beyond the token string: the authenticated view of the
+    page itself must never become part of the archive, only the download
+    transaction that follows it. Returns the token, or None.
+    """
+    url = "%s/file/%s" % (BASE, file_id)
+    try:
+        status, body, _ = http_request(url, headers={"Cookie": cookie})
+    except BowlError as exc:
+        log("  session token fetch failed: %s" % exc)
+        return None
+    if status != 200:
+        return None
+    init = parse_init(body.decode("utf-8", "replace"))
+    return init.get("csrf_token") if init else None
+
+
+def _save_download(file_id, out_dir, rec, status, body, hdrs, url, warc, log):
+    _record(warc, "response", url, status, body, hdrs, "application/octet-stream")
+    fname = (rec["details"] or {}).get("filename") or ("bowlroll_%s" % file_id)
+    path = os.path.join(out_dir, fname)
+    os.makedirs(out_dir, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(body)
+    rec["file_path"] = path
+    rec["bytes"] = len(body)
+    log("  downloaded %d bytes -> %s" % (len(body), path))
+
+
+def _try_one_download(file_id, out_dir, rec, csrf_token, page_url, warc, log,
+                      download_key=None, cookie=None):
+    """One download-check + (if successful) the byte fetch. Updates
+    rec["download"]/rec["file_path"]/rec["bytes"] and returns True/False."""
+    ok, detail = attempt_download(file_id, csrf_token, page_url, warc, log,
+                                  download_key=download_key, cookie=cookie)
+    if not ok:
+        rec["download"] = {"ok": False, "reason": detail}
+        return False
+    dl_url = detail
+    dl_headers = {"Cookie": cookie} if cookie else None
+    s, b, h = http_request(dl_url, headers=dl_headers)
+    if s != 200:
+        rec["download"] = {"ok": False, "reason": "fetch_http_%d" % s}
+        return False
+    _save_download(file_id, out_dir, rec, s, b, h, dl_url, warc, log)
+    rec["download"] = {"ok": True}
+    return True
+
+
+def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
+                 session_cookie=None):
+    """Archive everything public about one file, and its bytes if a
+    download is let through. Returns a manifest dict.
+
+    `session_cookie` is entirely optional and off by default: an operator's
+    own bowlroll.net session (e.g. `"brid=..."`), used ONLY as a fallback
+    when the anonymous attempt is refused, and ONLY for the download-check
+    request and the direct file fetch that follows a success -- never for
+    the page fetch above, the thumbnail, or the message/tags/comments/
+    into-files calls, which stay fully anonymous regardless. Getting a
+    session-matched csrf_token for that fallback does require one
+    authenticated page fetch (bowlroll's tokens are session-bound -- see
+    mint_authenticated_csrf_token), but that fetch is never recorded to the
+    WARC and nothing from it is kept beyond the token itself: the
+    authenticated view of the page must never become part of the archive.
+    The download-check and file-fetch transactions that DO use the session
+    are recorded; the literal cookie value in them is redacted before
+    writing (see http_request) so the account's live session never ends up
+    inside a WARC that gets uploaded to a public, permanent archive --
+    only the fact that a session was used is visible, not the credential.
     """
     rec = {"id": file_id, "status": None, "page_url": None, "init": None,
           "details": None, "message": None, "tags": None, "comments": [],
-          "into_files": None, "download": None, "file_path": None,
+          "into_files": None, "download": None, "password_extracted": False,
+          "file_path": None,
           "bytes": None, "thumbnail_path": None}
 
     page_url = "%s/file/%s" % (BASE, file_id)
@@ -349,55 +511,95 @@ def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print):
 
     rec["comments"] = fetch_comments_all(file_id, warc, log, delay)
 
-    if init.get("download_key") == "true":
-        # No key to supply for an anonymous crawl -- recorded, not attempted
-        # (attempting with a blank/guessed key would be exactly the kind of
-        # access-control probing this project does not do).
+    needs_key = init.get("download_key") == "true"
+    password = None
+    if needs_key:
+        password = extract_public_password((rec.get("message") or {}).get("message"))
+        rec["password_extracted"] = bool(password)
+        if password:
+            log("  found a password published in the description; trying it")
+
+    if needs_key and not password:
+        # No key to supply -- recorded, not attempted (attempting with a
+        # blank/guessed key would be exactly the kind of access-control
+        # probing this project does not do; see extract_public_password for
+        # what does and doesn't count as the uploader publishing one).
         rec["download"] = {"ok": False, "reason": "needs_key"}
     else:
         if delay:
             time.sleep(delay)
-        ok, detail = attempt_download(file_id, init.get("csrf_token", ""),
-                                      page_url, warc, log)
-        if ok:
-            dl_url = detail
-            s, b, h = http_request(dl_url)
-            if s == 200:
-                _record(warc, "response", dl_url, s, b, h,
-                       "application/octet-stream")
-                fname = rec["details"].get("filename") or (
-                    "bowlroll_%s" % file_id)
-                path = os.path.join(out_dir, fname)
-                os.makedirs(out_dir, exist_ok=True)
-                with open(path, "wb") as fh:
-                    fh.write(b)
-                rec["file_path"] = path
-                rec["bytes"] = len(b)
-                rec["download"] = {"ok": True}
-                log("  downloaded %d bytes -> %s" % (len(b), path))
+        ok = _try_one_download(file_id, out_dir, rec, init.get("csrf_token", ""),
+                               page_url, warc, log, download_key=password)
+        if not ok and password:
+            rec["download"]["password_tried"] = password
+        if not ok and session_cookie:
+            log("  anonymous attempt failed (%s); retrying with the "
+                "configured session" % rec["download"]["reason"])
+            if delay:
+                time.sleep(delay)
+            fresh_csrf = mint_authenticated_csrf_token(file_id, session_cookie, log)
+            if fresh_csrf:
+                if delay:
+                    time.sleep(delay)
+                _try_one_download(file_id, out_dir, rec, fresh_csrf, page_url,
+                                  warc, log, download_key=password,
+                                  cookie=session_cookie)
+                if password and not rec["download"]["ok"]:
+                    rec["download"]["password_tried"] = password
             else:
-                rec["download"] = {"ok": False, "reason": "fetch_http_%d" % s}
-        else:
-            rec["download"] = {"ok": False, "reason": detail}
-            log("  gated: %s" % detail)
+                log("  could not get an authenticated csrf_token; "
+                    "session not attempted")
+        if not rec["download"]["ok"]:
+            log("  gated: %s" % rec["download"]["reason"])
 
     rec["status"] = "archived"
     return rec
 
 
-def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print):
-    """Archive a user's profile page: bio fields, avatar, and the profile
-    page's own recent-uploads widget (`/api/user/<id>/latest-files`).
+def fetch_displayed_files_all(user_id, r18, warc, log, delay):
+    """Paginate /api/user/<id>/displayed-files until next_flag says stop.
 
-    That widget is capped (confirmed empirically: paginating it with
-    `?page=2`/`?page=3` returns the exact same ~12 entries every time, not
-    more), so it is a snapshot of what the page visibly showed, not a
-    complete file listing for this user -- which is not a real gap, since
-    `bowlroll-items` already discovers every file independently by file id,
-    regardless of uploader. Returns a manifest dict.
+    This -- not /api/user/<id>/latest-files, the home tab's small recent-
+    activity widget -- is the real "ファイル一覧" (file list) tab's endpoint,
+    and it genuinely does return the complete list: confirmed against a
+    35-file uploader (page 1 alone returned all 35, next_flag 0) after an
+    earlier version of this project wrongly concluded, from only testing
+    `latest-files`, that no complete per-user listing existed at all.
+    (Harmless duplication with file-id-based discovery either way: this is
+    extra provenance of what the profile page itself showed, not the only
+    way those files get found.)
+    """
+    files = []
+    page = 1
+    prefix = "/r18" if r18 else ""
+    while True:
+        url = "%s/api%s/user/%s/displayed-files?page=%d" % (BASE, prefix, user_id, page)
+        status, body, hdrs = http_request(url)
+        _record(warc, "response", url, status, body, hdrs, "application/json")
+        if status != 200:
+            break
+        try:
+            data = json.loads(body.decode("utf-8", "replace"))
+        except ValueError:
+            break
+        files.extend(data.get("files") or [])
+        if not data.get("next_flag"):
+            break
+        page += 1
+        if delay:
+            time.sleep(delay)
+    return files
+
+
+def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print):
+    """Archive a user's profile page: bio fields, avatar, the profile page's
+    own recent-uploads widget (`/api/user/<id>/latest-files`), and the
+    complete file listing from its "ファイル一覧" tab
+    (`/api/user/<id>/displayed-files`, paginated). Returns a manifest dict.
     """
     rec = {"id": user_id, "status": None, "page_url": None, "init": None,
-          "title": None, "avatar_path": None, "recent_files": None}
+          "title": None, "avatar_path": None, "recent_files": None,
+          "displayed_files": None}
 
     page_url = "%s/user/%s" % (BASE, user_id)
     rec["page_url"] = page_url
@@ -435,6 +637,10 @@ def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print):
             rec["recent_files"] = json.loads(b.decode("utf-8", "replace"))
         except ValueError:
             pass
+    if delay:
+        time.sleep(delay)
+
+    rec["displayed_files"] = fetch_displayed_files_all(user_id, r18, warc, log, delay)
 
     rec["status"] = "archived"
     return rec

@@ -1,4 +1,4 @@
-# bowlroll-grab (logged-out content)
+# bowlroll-grab
 
 An ArchiveTeam-style warrior pipeline for [bowlroll.net](https://bowlroll.net/),
 a long-running Japanese file-sharing site widely used for distributing MMD
@@ -7,36 +7,73 @@ files. This is a new, independent project proposal -- it has not gone through
 ArchiveTeam's review process, and there is no evidence of an existing AT
 project covering this site.
 
-## Scope: logged-out only
+## Scope
 
 Every file's page -- title, uploader, description, tags, comments,
 related-file links, thumbnail, checksums -- and every uploader's profile
-page -- bio fields, avatar, their page's own recent-uploads widget -- is
-visible to anyone with no account. **Downloading** the file itself is a
-separate, per-file permission the uploader sets (`download_control`):
-`public` (anyone), `login` (any account), `permission` (the uploader's
-individually-approved followers only), or `private`/`expired`/`limited`
-(nobody, or nobody more).
+page -- bio fields, avatar, their page's own recent-uploads widget and
+complete file listing -- is visible to anyone with no account, and archived
+unconditionally. **Downloading** the file itself is a separate, per-file
+permission the uploader sets (`download_control`): `public` (anyone), `login`
+(any account), `permission` (the uploader's individually-approved followers
+only), or `private`/`expired`/`limited` (nobody, or nobody more).
 
-This pipeline does **not** implement bowlroll's login flow. It archives every
-file's metadata unconditionally, and genuinely attempts the real
-download-check request anonymously for every file; when that succeeds (a
-`public` file) the bytes are archived too. When it's refused, the file is
-recorded as gated and left alone -- not retried with a guessed download key,
-not worked around. That's the same rule this project's sibling
+This pipeline does not implement bowlroll's login flow (credentials, 2FA,
+follow-approval are out of scope), but it does unlock a file beyond a plain
+anonymous request in two narrow, specific ways:
+
+* **A password the uploader published themselves**, in plain text, in the
+  file's own public description. This is a documented, real pattern --
+  ArchiveTeam's own [uploader.jp wiki page](https://wiki.archiveteam.org/index.php/Uploader.jp)
+  describes exactly this for a different Japanese host ("Files can be put
+  behind a password, provided by the uploader next to where the URL is
+  pasted... also in the file comment or account description"), and it's
+  real and common on bowlroll.net too -- confirmed by sampling real file
+  descriptions. `bowlcore.extract_public_password()` looks for a handful of
+  label patterns (`Password/パスワード:`, `DLキー：`, ...) and only accepts a
+  plain ASCII token right after one. Sampling also found this label is
+  often followed by a *reference* to find the password elsewhere instead of
+  the password itself -- another site's video description, an image, a
+  value computed from both -- or by explicit followers-only language; none
+  of those are treated as a usable password. See the function's docstring
+  for the exact real examples of each that shaped this.
+* **An operator's own session** (`SESSION_COOKIE` in `pipeline.py`, read
+  from the `BR_SESSION_COOKIE` environment variable, unset -- i.e. fully
+  anonymous -- by default): used *only* as a fallback after the anonymous
+  attempt is refused, and *only* for the download-check request and the
+  file fetch that follows a success. The page, thumbnail, description,
+  tags, comments and related-file fetches stay anonymous regardless of
+  whether a session is configured. Getting a session actually usable does
+  require one authenticated page load first (bowlroll's csrf tokens are
+  session-bound -- a token scraped anonymously is refused on an
+  authenticated request), but that load is never written to the WARC and
+  nothing from it is kept beyond the token string: the authenticated view
+  of the page itself must never become part of the archive. The
+  download-check and file-fetch transactions that *do* use the session are
+  recorded to the WARC -- but the literal `Cookie` header value in them is
+  redacted (`Cookie: [REDACTED]`) before writing, in `http_request()`,
+  unconditionally for any caller: a WARC is a public, permanent archive,
+  and a live session cookie inside one would let anyone who downloads it
+  hijack the account. Never hardcode a real session value into this repo;
+  each operator sets their own, locally, if they want this at all.
+
+**What either unlocks in practice is modest.** Sampling found the site's
+real, dominant gate is "the uploader specifically approved this account as a
+follower" (`permission`) -- not just having an account -- which a generic
+session satisfies for essentially nothing. Whatever is still refused after
+both is recorded as gated and left alone: not retried with a guessed
+password, not probed further. Same rule this project's sibling
 (`da-archiver`, for deviantart.com) follows for mature/gated content it has
 no key for: never bypass an access control.
 
-**What this means in practice**: sampling ~25 real files (the live
-"latest uploads" feed, plus the oldest ids on the site) found zero set to
-`public`. Gated-by-default appears to be this site's real-world norm, not the
-exception. So realistically, this pass mostly preserves the metadata layer
-(which is itself genuinely at risk -- file pages, descriptions and comments
-disappear the moment an account is deleted or a file is removed, same as any
-other site) while archiving the actual file bytes only for the minority that
-happen to be public. A follow-up, explicitly-authorized logged-in pass could
-reach much more of the actual file content, but that is a separate, later
-phase and is not what this repository does.
+Sampling ~25 real files (the live "latest uploads" feed, plus the oldest ids
+on the site) found zero set to fully-anonymous `public`. Gated-by-default
+appears to be this site's real-world norm. So realistically, this pass
+mostly preserves the metadata layer (itself genuinely at risk -- file pages,
+descriptions and comments disappear the moment an account is deleted or a
+file is removed, same as any other site), with file bytes landing for the
+public minority plus whatever a published password or an operator's own
+follow-relationships add on top.
 
 ## How it works
 
@@ -44,16 +81,24 @@ Traced from bowlroll's own page JavaScript (every endpoint below was
 confirmed against the real, live site, not guessed):
 
 ```
-GET  /file/<id>                     page shell + embedded metadata
-GET  /api/file/<id>/message         description text
-GET  /api/file/<id>/tags            tags
-GET  /api/file/<id>/comments?page=N comments (paginated)
-GET  /api/file/<id>/into-files      related/linked files
-POST /api/file/<id>/download-check  -> {"url": "..."} iff anonymously allowed
-GET  /user/<id>                     profile page shell + embedded bio
-GET  /api/user/<id>/latest-files    the profile page's own recent-uploads
-                                     widget (capped -- see bowlcore.py)
+GET  /file/<id>                        page shell + embedded metadata
+GET  /api/file/<id>/message            description text
+GET  /api/file/<id>/tags               tags
+GET  /api/file/<id>/comments?page=N    comments (paginated)
+GET  /api/file/<id>/into-files         related/linked files
+POST /api/file/<id>/download-check     -> {"url": "..."} iff allowed
+GET  /user/<id>                        profile page shell + embedded bio
+GET  /api/user/<id>/latest-files       the profile page's home-tab recent-
+                                        activity widget (capped by design)
+GET  /api/user/<id>/displayed-files    the "ファイル一覧" tab's COMPLETE file
+                                        listing, paginated (page/next_flag)
 ```
+
+`displayed-files`, not `latest-files`, is the complete per-user listing --
+confirmed against a 35-file uploader (page 1 alone returned all 35,
+`next_flag: 0`) after an earlier version of this project tested only
+`latest-files`, found it capped at ~12 regardless of any pagination
+parameter tried, and wrongly concluded no complete listing existed at all.
 
 Both page shells also carry their illustration as a standard OpenGraph
 `<meta property="og:image">` tag -- the file's thumbnail, or the user's
@@ -114,6 +159,17 @@ install it yourself before running anything that imports `seesaw`:
 python3 -c "import sysconfig,shutil; p=sysconfig.get_paths()['purelib']; \
   shutil.copy('_py310_compat.py', p); \
   open(p+'/_py310_compat.pth','w').write('import _py310_compat')"
+```
+
+### Optional: using your own session
+
+Unset by default -- fully anonymous. To let the download fallback described
+above use your own bowlroll.net account, export your session cookie (e.g.
+`brid=...`, from a logged-in browser's devtools) as an environment variable
+before starting the pipeline, and never commit it anywhere:
+
+```
+export BR_SESSION_COOKIE="brid=your-own-session-value-here"
 ```
 
 ## Tests

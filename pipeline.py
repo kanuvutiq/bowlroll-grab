@@ -17,15 +17,27 @@ real files (the live latest-uploads feed, plus old low ids) found none set to
 "public" -- gated-by-default appears to be the real-world norm on this site,
 not the exception.
 
-This pipeline does not implement bowlroll's login flow. It archives every
-file's and every profile's public metadata unconditionally, and ATTEMPTS the
-real download-check endpoint anonymously for every file; when that succeeds
-(truly "public") the bytes are archived too, and when it doesn't, the file is
-recorded as gated -- not retried with a guessed key, not worked around. Same
-rule the warrior's deviantart.com sibling project (da-archiver) follows:
-never bypass an access control. A future, explicitly-authorized logged-in
-pass that could reach more file bytes is a separate, later phase -- not
-something `bowlroll-items` (the seeder) implements either.
+This pipeline archives every file's and every profile's public metadata
+unconditionally, and ATTEMPTS the real download-check endpoint anonymously
+for every file. Two things can unlock a file beyond a plain anonymous
+request, both deliberately narrow and neither a guess or a bypass:
+
+  * a password the uploader published themselves, in plain text, in the
+    file's own public description (see bowlcore.extract_public_password --
+    the documented ArchiveTeam uploader.jp pattern, confirmed real and
+    common on bowlroll.net too) -- never fetched from anywhere else, never
+    guessed;
+  * SESSION_COOKIE below: an operator's own bowlroll.net session, entirely
+    optional and unset by default, used ONLY for the download-check request
+    and the file fetch that follows a success -- never for the page or any
+    other metadata. Even then, most gated files stay gated: sampling found
+    the site's real, dominant gate is "the uploader specifically approved
+    this account as a follower", which a session alone does not satisfy for
+    an arbitrary file.
+
+Whatever is still refused after both is recorded as gated, not worked
+around further. Same rule the warrior's deviantart.com sibling project
+(da-archiver) follows: never bypass an access control.
 
 ###########################################################################
 Deployment
@@ -105,6 +117,17 @@ MULTI_ITEM_SIZE = 20   # one page+metadata fetch each; much heavier per item
 # `-e robots=off` fetches the actual target bytes regardless of Disallow.
 # Flagged here rather than silently decided either way -- see README.
 DELAY = float(os.environ.get("BR_DELAY", "2.0"))
+
+# Entirely optional, off by default: an operator's own bowlroll.net session
+# ("brid=..."), used ONLY as a fallback when the anonymous download-check is
+# refused, and ONLY for that request and the direct file fetch after a
+# success -- see bowlcore.archive_file's docstring for exactly what it is
+# and is not used for (never the page/metadata fetches), and why the token
+# needed to use it at all still requires one authenticated page load that
+# itself never becomes part of the archive. Never hardcode a real value
+# here: each operator sets this locally, for their own account, never
+# committed. The published repo ships with this unset, i.e. fully anonymous.
+SESSION_COOKIE = os.environ.get("BR_SESSION_COOKIE") or None
 
 try:
     import zstandard                                       # noqa: F401
@@ -198,9 +221,11 @@ def _result_summary(d):
                "filename": (rec["details"] or {}).get("filename"),
                "downloaded": (rec.get("download") or {}).get("ok"),
                "bytes": rec.get("bytes"),
-               "has_thumbnail": bool(rec.get("thumbnail_path"))}
+               "has_thumbnail": bool(rec.get("thumbnail_path")),
+               "password_extracted": rec.get("password_extracted", False)}
     return {"name": d["name"], "id": rec["id"], "title": rec.get("title"),
-           "has_avatar": bool(rec.get("avatar_path"))}
+           "has_avatar": bool(rec.get("avatar_path")),
+           "displayed_files_count": len(rec.get("displayed_files") or [])}
 
 
 class ArchiveItem(SimpleTask):
@@ -232,9 +257,13 @@ class ArchiveItem(SimpleTask):
         try:
             for sub in item["subitems"]:
                 try:
-                    rec = archive_fn[sub["type"]](
-                        sub["id"], item["item_dir"], warc=warc,
-                        delay=0.3, log=item.log_output)
+                    kwargs = {"warc": warc, "delay": 0.3, "log": item.log_output}
+                    if sub["type"] == "file":
+                        # SESSION_COOKIE only ever applies to the file
+                        # download fallback -- archive_profile has no such
+                        # parameter and must never receive it.
+                        kwargs["session_cookie"] = SESSION_COOKIE
+                    rec = archive_fn[sub["type"]](sub["id"], item["item_dir"], **kwargs)
                 except Exception as exc:
                     bad.append((sub["name"], "%s: %s" % (type(exc).__name__, exc)))
                     item.log_output("  sub-item failed %s: %s" % (sub["name"], exc))

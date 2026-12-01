@@ -249,6 +249,215 @@ def test_archive_file_needs_key_is_not_attempted():
           "one, and download-check is never even called (no key to guess)")
 
 
+def test_extract_public_password():
+    """Real patterns found sampling real bowlroll.net descriptions (see
+    bowlcore.py for the ArchiveTeam uploader.jp precedent). Literal passwords
+    must be extracted; references elsewhere, computed values and explicit
+    followers-only language must not be mistaken for one."""
+    cases = [
+        ("Password/パスワード: betaMiku4", "betaMiku4"),
+        ("**Password/パスワード**: osmikuv4x see readme", "osmikuv4x"),
+        ("最新版READMEDLキー： ar844775", "ar844775"),
+        ("パスワードはこちらです http://www.nicovideo.jp/watch/sm29804223", None),
+        ("DL鍵12桁の数字： 動画投稿日時", None),
+        ("DL鍵：8桁数字＝動画番号sm以下8桁+動画投稿日の月日4桁（足し算）", None),
+        ("パスワードは相互フォロワー限定 http://privatter.net/p/4", None),
+        ("パスワードは動画の主コメに。", None),
+        ("DLパスは公開画像に記載しています", None),
+        ("DLパスsm31738209参照", None),
+        (None, None),
+        ("", None),
+    ]
+    for message, expected in cases:
+        got = bowlcore.extract_public_password(message)
+        assert got == expected, (message, got, expected)
+    print("test_core: extract_public_password finds a literal, "
+          "uploader-published password and nothing else -- not a reference "
+          "elsewhere, a computed value, or a followers-only one")
+
+
+def test_archive_file_uses_extracted_password():
+    fid = "3"
+    page = (FAKE_PAGE.replace('data-id="329670"', 'data-id="3"')
+           .replace('data-download_key="false"', 'data-download_key="true"')
+           ).encode("utf-8")
+    table = {
+        "https://bowlroll.net/file/3": (200, page, "text/html"),
+        "https://storage-file-image.bowlroll.net/storage/TOKEN123":
+            (200, b"\xff\xd8\xff\xe0FAKEJPEG", "image/jpeg"),
+        "https://bowlroll.net/api/file/3/message":
+            (200, {"status": "success", "message": "Password/パスワード: betaMiku4"},
+             "application/json"),
+        "https://bowlroll.net/api/file/3/tags":
+            (200, {"status": "success", "tags": []}, "application/json"),
+        "https://bowlroll.net/api/file/3/comments":
+            (200, {"status": "success", "comments": [], "next_flag": 0},
+             "application/json"),
+        "https://bowlroll.net/api/file/3/into-files":
+            (200, {"status": "success", "into_files": []}, "application/json"),
+        "https://bowlroll.net/api/file/3/download-check":
+            (200, {"status": "success",
+                  "url": "https://bowlroll.net/file/3/download-execution/x"},
+             "application/json"),
+        "https://bowlroll.net/file/3/download-execution/x":
+            (200, b"PK\x03\x04KEYEDZIP", "application/zip"),
+    }
+    posted = []
+    real = bowlcore.http_request
+
+    def fake(url, method="GET", data=None, headers=None, **kw):
+        if url.endswith("/download-check") and method == "POST":
+            posted.append(data)
+        return _fake_request_table(table)(url, method=method, data=data,
+                                          headers=headers, **kw)
+    bowlcore.http_request = fake
+    tmp = tempfile.mkdtemp()
+    try:
+        rec = bowlcore.archive_file(fid, tmp, warc=None, delay=0, log=lambda *_: None)
+    finally:
+        bowlcore.http_request = real
+
+    assert rec["password_extracted"] is True
+    assert rec["download"]["ok"] is True
+    assert posted and posted[0].get("download_key") == "betaMiku4"
+    print("test_core: archive_file uses an extracted password in the "
+          "download-check POST and succeeds")
+
+
+def test_archive_file_session_fallback():
+    """Anonymous download-check fails; a configured session retries it --
+    getting a fresh, session-matched csrf_token first via a page fetch that
+    is NOT recorded to the WARC -- and succeeds. The literal cookie value
+    must never appear in the WARC's recorded request headers."""
+    fid = "4"
+    page = FAKE_PAGE.replace('data-id="329670"', 'data-id="4"').encode("utf-8")
+    auth_page = page.replace(b"TESTTOKEN123", b"FRESHTOKEN456")
+    table = {
+        "https://bowlroll.net/file/4": (200, page, "text/html"),
+        "https://storage-file-image.bowlroll.net/storage/TOKEN123":
+            (200, b"\xff\xd8\xff\xe0FAKEJPEG", "image/jpeg"),
+        "https://bowlroll.net/api/file/4/message":
+            (200, {"status": "success", "message": ""}, "application/json"),
+        "https://bowlroll.net/api/file/4/tags":
+            (200, {"status": "success", "tags": []}, "application/json"),
+        "https://bowlroll.net/api/file/4/comments":
+            (200, {"status": "success", "comments": [], "next_flag": 0},
+             "application/json"),
+        "https://bowlroll.net/api/file/4/into-files":
+            (200, {"status": "success", "into_files": []}, "application/json"),
+        "https://bowlroll.net/file/4/download-execution/x":
+            (200, b"PK\x03\x04SESSIONZIP", "application/zip"),
+    }
+    real = bowlcore.http_request
+    base_fake = _fake_request_table(table)
+    calls = []
+
+    def fake(url, method="GET", data=None, headers=None, **kw):
+        calls.append((method, url, dict(headers or {})))
+        if url == "https://bowlroll.net/file/4" and (headers or {}).get("Cookie"):
+            # the authenticated token-mint fetch
+            return _one_off(auth_page, "text/html", url, method, headers)
+        if url.endswith("/download-check") and method == "POST":
+            if (headers or {}).get("Cookie"):
+                return _one_off(
+                    json.dumps({"status": "success",
+                               "url": "https://bowlroll.net/file/4/download-execution/x"}
+                              ).encode(), "application/json", url, method, headers)
+            return _one_off(b"<html>", "text/html", url, method, headers, status=403)
+        return base_fake(url, method=method, data=data, headers=headers, **kw)
+
+    def _one_off(body, ctype, url, method, headers, status=200):
+        head = b"HTTP/1.1 %d X\r\nContent-Type: %s\r\n\r\n" % (status, ctype.encode())
+        hdrs = {"Content-Type": ctype, "__raw_head__": head,
+               "__request_line__": "%s / HTTP/1.1" % method,
+               "__request_headers__": [("Host", "bowlroll.net")]
+                                      + list((headers or {}).items()),
+               "__ip__": "127.0.0.1", "__final_url__": url}
+        return status, body, hdrs
+
+    bowlcore.http_request = fake
+    tmp = tempfile.mkdtemp()
+    warc_path = os.path.join(tmp, "t.warc.gz")
+    w = WarcWriter(warc_path)
+    try:
+        rec = bowlcore.archive_file(fid, tmp, warc=w, delay=0, log=lambda *_: None,
+                                    session_cookie="brid=SECRET_VALUE")
+    finally:
+        w.close()
+        bowlcore.http_request = real
+
+    assert rec["download"]["ok"] is True, rec["download"]
+
+    # the token-mint fetch of the page must not have been written to the WARC
+    # -- exactly one response+request PAIR (2 records) for the page, not two
+    # pairs (4 records), proves the authenticated re-fetch was never recorded
+    import warcutil
+    recs = list(warcutil.read_records(warc_path))
+    page_hits = [h for h, _ in recs if "WARC-Target-URI: https://bowlroll.net/file/4\r\n" in h]
+    assert len(page_hits) == 2, "the authenticated page fetch must not be archived"
+    print("test_core: a configured session is used only after the anonymous "
+          "attempt fails, and its page-fetch-for-a-token is not archived "
+          "(cookie redaction itself is tested separately, at the real "
+          "http_request level -- see test_http_request_redacts_cookie)")
+
+
+def test_http_request_redacts_cookie():
+    """The one guarantee that matters most here: even though a Cookie header
+    genuinely is sent on the wire (confirmed by the fake transport below
+    receiving it), the WARC-recorded copy of that request must never carry
+    the real value -- a WARC is a public, permanent archive, and leaking a
+    live session into one would let anyone who downloads it hijack the
+    account. Mocks urllib.request.urlopen itself (not bowlcore.http_request)
+    so http_request()'s own redaction code actually runs, rather than being
+    bypassed by a higher-level test double."""
+    import urllib.request
+    import urllib.error
+    import io as _io
+
+    sent_headers = {}
+
+    class _FakeResp:
+        def __init__(self, body):
+            self.code = 200
+            self.reason = "OK"
+            self.version = 11
+            self.headers = {"Content-Type": "text/plain"}
+            self._body = body
+
+        def read(self):
+            return self._body
+
+        def geturl(self):
+            return "https://bowlroll.net/secret-page"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=60):
+        sent_headers.update(req.headers)
+        return _FakeResp(b"ok")
+
+    real_urlopen = urllib.request.urlopen
+    urllib.request.urlopen = fake_urlopen
+    try:
+        status, body, hdrs = bowlcore.http_request(
+            "https://bowlroll.net/secret-page", headers={"Cookie": "brid=SECRET_VALUE"})
+    finally:
+        urllib.request.urlopen = real_urlopen
+
+    # the real transport really did carry the real cookie...
+    assert sent_headers.get("Cookie") == "brid=SECRET_VALUE", sent_headers
+    # ...but the recorded copy, which is what ends up in the WARC, must not
+    recorded = dict(hdrs["__request_headers__"])
+    assert recorded.get("Cookie") == "[REDACTED]", recorded
+    assert "SECRET_VALUE" not in str(hdrs["__request_headers__"])
+    print("test_core: http_request() sends a real Cookie header on the wire "
+          "but redacts its value in the copy recorded for the WARC")
+
+
 def test_archive_file_not_found():
     # a deleted/nonexistent file 302s to /errors/404.html, landing at HTTP 200
     # on that final page -- is_not_found() must key off __final_url__, not
@@ -299,6 +508,10 @@ def test_archive_profile_success():
         "https://bowlroll.net/api/user/771977/latest-files":
             (200, {"status": "success", "files": [{"id": 1, "title": "x"}]},
              "application/json"),
+        "https://bowlroll.net/api/user/771977/displayed-files":
+            (200, {"status": "success", "next_flag": 0,
+                  "files": [{"id": 1, "title": "x"}, {"id": 2, "title": "y"}]},
+             "application/json"),
     }
     real = bowlcore.http_request
     bowlcore.http_request = _fake_request_table(table)
@@ -318,17 +531,20 @@ def test_archive_profile_success():
     assert rec["avatar_path"].endswith(".jpg")
     assert open(rec["avatar_path"], "rb").read() == b"\xff\xd8\xff\xe0FAKEJPEG"
     assert rec["recent_files"]["files"][0]["title"] == "x"
+    assert [f["id"] for f in rec["displayed_files"]] == [1, 2]
 
     import warcutil
     recs = list(warcutil.read_records(warc_path))
     types_seen = [l.split(": ", 1)[1] for h, _ in recs for l in h.split("\r\n")
                  if l.startswith("WARC-Type:")]
-    # warcinfo + page + avatar + latest-files, each paired with a request
+    # warcinfo + page + avatar + latest-files + displayed-files, each
+    # paired with a request
     assert types_seen.count("warcinfo") == 1
-    assert types_seen.count("response") == 3, types_seen
-    assert types_seen.count("request") == 3, types_seen
-    print("test_core: archive_profile captures the page, avatar and "
-          "recent-uploads widget as real response/request pairs")
+    assert types_seen.count("response") == 4, types_seen
+    assert types_seen.count("request") == 4, types_seen
+    print("test_core: archive_profile captures the page, avatar, "
+          "recent-uploads widget and complete displayed-files listing as "
+          "real response/request pairs")
 
 
 def test_archive_profile_not_found():
@@ -358,6 +574,10 @@ def main():
     test_archive_file_public_success()
     test_archive_file_gated()
     test_archive_file_needs_key_is_not_attempted()
+    test_extract_public_password()
+    test_archive_file_uses_extracted_password()
+    test_archive_file_session_fallback()
+    test_http_request_redacts_cookie()
     test_archive_file_not_found()
     test_fetch_image_graceful_failure()
     test_archive_profile_success()

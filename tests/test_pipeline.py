@@ -189,7 +189,7 @@ def test_archive_item_mixed_gated():
     tmp = tempfile.mkdtemp()
     real = bowlcore.archive_file
 
-    def fake_archive_file(file_id, out_dir, warc=None, delay=0.0, log=print):
+    def fake_archive_file(file_id, out_dir, warc=None, delay=0.0, log=print, session_cookie=None):
         ok = file_id == "1"
         return {"id": file_id, "status": "archived",
                "details": {"filename": "x.zip"},
@@ -240,7 +240,7 @@ def test_archive_item_mixed_file_and_user():
     tmp = tempfile.mkdtemp()
     real_file, real_profile = bowlcore.archive_file, bowlcore.archive_profile
 
-    bowlcore.archive_file = lambda fid, d, warc=None, delay=0.0, log=print: {
+    bowlcore.archive_file = lambda fid, d, warc=None, delay=0.0, log=print, session_cookie=None: {
         "id": fid, "status": "archived", "details": {"filename": "x.zip"},
         "download": {"ok": False, "reason": "login"}, "bytes": None,
         "thumbnail_path": "/tmp/thumb.jpg"}
@@ -271,7 +271,7 @@ def test_archive_item_mixed_file_and_user():
 def test_archive_item_not_found_is_bad():
     tmp = tempfile.mkdtemp()
     real = bowlcore.archive_file
-    bowlcore.archive_file = lambda fid, d, warc=None, delay=0.0, log=print: {
+    bowlcore.archive_file = lambda fid, d, warc=None, delay=0.0, log=print, session_cookie=None: {
         "id": fid, "status": "not_found", "details": None, "download": None,
         "bytes": None}
     try:
