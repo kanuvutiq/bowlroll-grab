@@ -177,20 +177,57 @@ $ python3 tests/test_core.py      # 19 assertions, all pass
 $ python3 tests/test_pipeline.py  # 8 assertions, all pass
 ```
 
-Both suites pass on a fresh clone of the pushed repository. A real-seesaw
-end-to-end run (mock HTTP tracker implementing the actual `/request`/
-`/upload`/`/done` protocol, a real `rsync` daemon, `run-pipeline3` itself)
-was validated in an earlier round of this same session, including mixed
-not-found/gated sub-items in one multi-item batch; it has not been re-run
-since this round's changes, since none of them touch pipeline orchestration
-(only `bowlcore.py`'s per-item archiving logic and its tests changed).
+Both suites pass on a fresh clone of the pushed repository.
+
+**The actual, unmodified ArchiveTeam Warrior appliance (`run-warrior3`) has
+now been run against this project, live, end to end** -- the same standard
+da-archiver's own SUBMISSION.md §7 set, not just `run-pipeline3` in
+isolation. Concretely: seesaw-kit installed from source at its real pinned
+dependency set (tornado 4.5.3, the same Python 3.10+
+`collections.MutableMapping` compatibility shim da-archiver needed, same
+reason); a mock Warrior HQ serving the two JSON endpoints
+`update_warrior_hq()` actually calls (adapted from seesaw-kit's own
+`tests/hq_mock.py`, not hand-rolled); a mock tracker implementing the real
+`POST /request` / `/upload` / `/done` protocol read directly from
+`seesaw/tracker.py`; a real `rsync` daemon. Only those four AT-infrastructure
+endpoints were mocked -- the **real, pushed `bowlroll-grab` repository** was
+`git clone`d by the real Warrior exactly as it would be in production (a
+disposable local clone stood in for `github.com` purely so the test
+didn't need a second throwaway push), `warrior-install.sh` ran for real and
+installed real dependencies, and the live bowlroll.net site was left
+completely untouched -- the one substantive difference from a real run is
+which tracker handed out which two item names.
+
+Result: the warrior registered, received a warrior id, auto-selected and
+installed the project, cloned and ran the actual `pipeline.py`, archived
+`file:316631` and `user:771977` for real against bowlroll.net (2 sub-items,
+2 archived, 0 failed, 1 correctly gated, 13.9s), uploaded a 2.5 MB WARC via
+the real rsync daemon under the exact
+`<base>.<project>.<dict_id>.warc.<ext>` naming convention, and got a tracker
+`done` confirmation. The uploaded WARC passes `warcio check` (exit 0,
+independent of this project's own code) with the expected
+warcinfo/response/request/resource record shape, and its stats manifest
+shows exactly the outlinks (`youtube.com`, `twitter.com`) and gating
+(`permission` on the file, correctly not downloaded) this round's live
+spot-checks already found for those same two ids -- the pipeline's output
+matches what was independently observed about the live site, not just what
+the code expects of itself.
+
+Unlike da-archiver's own version of this test, no "disposable flattened
+copy" of the project was needed -- `bowlroll-grab` already has `pipeline.py`
+at the repository root, the layout both the Docker and non-Docker install
+paths require, so the real repository structure was used as-is.
 
 ## 5. Still open
 
-* **No tracker, no channel, no project id.** Same situation as this
-  project's deviantart.com sibling: `bowlroll-items`' output is a seed file
-  an ArchiveTeam admin would need to load into a real tracker queue, not
-  something this project can do itself.
+* **No real tracker, no channel, no project id.** §4's run proves the
+  pipeline speaks the tracker protocol correctly end to end, not that a
+  live ArchiveTeam tracker exists for this project to speak it to --
+  provisioning `legacy-api.arpa.li/bowlroll` (or wherever a real one would
+  live) is an ArchiveTeam admin action. Same situation as this project's
+  deviantart.com sibling: `bowlroll-items`' output is a seed file an admin
+  would need to load into a real tracker queue, not something this project
+  can do itself.
 * **Corpus-size estimate (§2) is from one 80-item sample.** Good enough for
   order-of-magnitude and for spotting the `/file/deleted` bug it did spot,
   not precise — a reviewer wanting tighter bounds should re-sample larger,

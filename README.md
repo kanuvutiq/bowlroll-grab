@@ -230,6 +230,12 @@ python3 -c "import bowlcore; print(bowlcore.archive_file('329670', '/tmp/out', l
 python3 -c "import bowlcore; print(bowlcore.archive_profile('771977', '/tmp/out', log=print))"
 ```
 
+Beyond these unit tests, the actual, unmodified `run-warrior3` ArchiveTeam
+Warrior appliance has been run against this exact repository end to end
+(mock tracker/rsync/Warrior HQ standing in for the real AT infrastructure;
+the live bowlroll.net site was not mocked) -- see `SUBMISSION.md` §4 for
+the full setup and result.
+
 ## Other problems
 
 This hasn't gone through ArchiveTeam's review process yet -- there is no
