@@ -109,14 +109,18 @@ def http_request(url, method="GET", data=None, headers=None, retries=4,
     request_line = "%s %s HTTP/1.1" % (method, path)
     request_headers = ([("Host", parsed.netloc)] + list(hdrs.items())
                        + [("Accept-Encoding", "identity"), ("Connection", "close")])
-    # The WARC gets this: the real session value is never written into a
-    # public, permanent archive, even though it genuinely was sent on the
-    # wire -- recording THAT a session was used (header present, request
-    # made, response received) is the point; the literal secret is not.
-    # Applies to any caller of http_request, not just the session-download
-    # feature -- a deliberate blanket rule, not a one-off special case.
+    # Cookie is recorded as actually sent, not redacted -- an explicit
+    # operator choice (the WARC should show precisely what happened,
+    # including which session was used, for anyone verifying the capture
+    # later). Operators who configure SESSION_COOKIE are choosing to publish
+    # that value as part of the archive and should treat it accordingly
+    # (e.g. a session dedicated to this, not reused elsewhere, if that
+    # matters to them). Authorization stays redacted by default -- nothing
+    # in this codebase sends one today, but a bearer token is a different
+    # kind of secret than a site's own session cookie and defaults to the
+    # more conservative choice if one is ever added.
     recorded_request_headers = [
-        (k, "[REDACTED]" if k.lower() in ("cookie", "authorization") else v)
+        (k, "[REDACTED]" if k.lower() in ("authorization",) else v)
         for k, v in request_headers
     ]
 
@@ -226,21 +230,42 @@ def is_not_found(status, final_url):
 # brute-forced, or taken from anywhere the uploader didn't put it for this
 # purpose.
 #
-# Sampling real descriptions found the label is at least as often followed
-# by a REFERENCE to find the password elsewhere as by the literal password:
-#   literal (extract):   "Password/パスワード: betaMiku4"
-#                         "DLキー： ar844775"
+# Sampling real descriptions (both a targeted web search and live random/
+# recent download_key=true files pulled directly off the site) found the
+# label is at least as often followed by a REFERENCE to find the password
+# elsewhere as by the literal password, and that the literal form itself
+# varies more than the first pass here assumed:
+#   literal (extract):   "Password/パスワード: betaMiku4"     (colon)
+#                         "DLキー： ar844775"                  (full-width colon)
+#                         "鍵:DEC741"                          (bare "鍵", no "DL")
+#                         "Pass nyannyan"                      (NO separator at all)
+#                         "パスワード　「youmou」"              (no colon; full-width
+#                                                              space; bracket-quoted)
 #   reference (do not):  "パスワードはこちらです http://nicovideo.jp/..."
 #                         "DLパスは公開画像に記載しています" (in an image)
 #                         "DL鍵：8桁数字＝動画番号+投稿日" (computed from a
 #                         video id/date -- not extractable at all)
+#                         "(PWはこちら↑)" (points at a link just above)
+#                         "the password is https://youtube.com/..." (a link)
 #   explicitly private:  "パスワードは相互フォロワー限定 http://privatter..."
 #                         (followers-only; must never be used even though a
 #                         link follows the label)
+#
+# "鍵"/"キー" bare (meaning just "key") are real, ordinary Japanese words
+# with plenty of unrelated uses, so they're only accepted here with an
+# explicit colon-like separator, not bowlroll's own looser "just whitespace"
+# form that the more specific/English labels get -- the explicit separator
+# is the signal that THIS particular "key" is being used as a label.
 # --------------------------------------------------------------------------
 PASSWORD_LABEL_RE = re.compile(
-    r"[*]{0,2}(?:Password|パスワード|パス|DL\s*[キ鍵]ー?|解凍パスワード|DLパス)[*]{0,2}"
-    r"[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=][^\S\n]*[*]{0,2}"
+    r"[*]{0,2}(?:"
+      r"(?:Password|パスワード|パス|Pass|PW|DL\s*[キ鍵]ー?|解凍パスワード|DLパス)[*]{0,2}"
+      r"(?:[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=][^\S\n]*"  # colon/equals
+      r"|[^\S\n]+)"  # or just whitespace ("Pass nyannyan", no colon at all)
+      r"|"
+      r"(?:鍵|キー)[*]{0,2}[^\S\n]*[:：=][^\S\n]*"  # bare "key": colon required
+    r")"
+    r"[*]{0,2}[「\"'(（]?"
     # Reject a url outright, in a lookahead, BEFORE the ASCII-word capture
     # below gets a chance to run: that capture stops at the first ":" in
     # "http://...", i.e. at "http" -- which would otherwise slip past a
@@ -257,9 +282,15 @@ PASSWORD_LABEL_RE = re.compile(
     r"([A-Za-z0-9_-]{3,30})",
     re.IGNORECASE)
 # A candidate immediately after the label that is actually a pointer
-# elsewhere, not a password -- checked against the label's own language, not
-# just a generic "looks like a word" test.
-NOT_A_PASSWORD_RE = re.compile(r"^(?:here|see|refer)$", re.IGNORECASE)
+# elsewhere, or ordinary descriptive prose, not a password -- only relevant
+# for the bare-whitespace separator form, where there is no colon to signal
+# "a value follows" the way there usually is.
+NOT_A_PASSWORD_RE = re.compile(
+    r"^(?:here|see|refer|is|are|was|not|none|no|system|unknown|hidden|"
+    r"protected|required|needed|included|same|"
+    # a bilingual label written in the OTHER order ("パスワード Password :")
+    # must not capture the second label word as if it were the value
+    r"password|pass|pw)$", re.IGNORECASE)
 PRIVATE_HINT_RE = re.compile(
     r"フォロワー限定|相互フォロワー|限定公開|プライベート|DM(?:で|にて)|followers?[\s-]?only",
     re.IGNORECASE)
@@ -457,10 +488,10 @@ def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
     WARC and nothing from it is kept beyond the token itself: the
     authenticated view of the page must never become part of the archive.
     The download-check and file-fetch transactions that DO use the session
-    are recorded; the literal cookie value in them is redacted before
-    writing (see http_request) so the account's live session never ends up
-    inside a WARC that gets uploaded to a public, permanent archive --
-    only the fact that a session was used is visible, not the credential.
+    are recorded as actually sent, Cookie header included -- an explicit
+    operator choice (see http_request): the WARC should show precisely what
+    happened. Operators who configure this are choosing to publish that
+    session value as part of the archive.
     """
     rec = {"id": file_id, "status": None, "page_url": None, "init": None,
           "details": None, "message": None, "tags": None, "comments": [],

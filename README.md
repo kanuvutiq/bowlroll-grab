@@ -28,15 +28,21 @@ anonymous request in two narrow, specific ways:
   describes exactly this for a different Japanese host ("Files can be put
   behind a password, provided by the uploader next to where the URL is
   pasted... also in the file comment or account description"), and it's
-  real and common on bowlroll.net too -- confirmed by sampling real file
-  descriptions. `bowlcore.extract_public_password()` looks for a handful of
-  label patterns (`Password/パスワード:`, `DLキー：`, ...) and only accepts a
-  plain ASCII token right after one. Sampling also found this label is
-  often followed by a *reference* to find the password elsewhere instead of
-  the password itself -- another site's video description, an image, a
-  value computed from both -- or by explicit followers-only language; none
-  of those are treated as a usable password. See the function's docstring
-  for the exact real examples of each that shaped this.
+  real and common on bowlroll.net too. `bowlcore.extract_public_password()`
+  was shaped entirely by sampling real descriptions -- a targeted web
+  search, then live random and recently-uploaded `download_key=true` files
+  pulled directly off the site -- not written from guesses. The literal
+  form varies more than it first looked: `Password/パスワード: betaMiku4`,
+  `DLキー： ar844775`, bare `鍵:DEC741` (no "DL" prefix), `Pass nyannyan`
+  (no separator at all), `パスワード　「youmou」` (full-width space, no colon,
+  bracket-quoted) are all real examples now handled, always restricted to a
+  plain ASCII token. Sampling also found this label is at least as often
+  followed by something that is NOT a usable password -- a reference to
+  find it elsewhere (another site's video description, an image, a value
+  computed from both), ordinary prose that merely mentions the word, or
+  explicit followers-only language -- and none of those are extracted. See
+  the function's docstring for the exact real examples of each that shaped
+  it, on both sides.
 * **An operator's own session** (`SESSION_COOKIE` in `pipeline.py`, read
   from the `BR_SESSION_COOKIE` environment variable, unset -- i.e. fully
   anonymous -- by default): used *only* as a fallback after the anonymous
@@ -49,13 +55,15 @@ anonymous request in two narrow, specific ways:
   authenticated request), but that load is never written to the WARC and
   nothing from it is kept beyond the token string: the authenticated view
   of the page itself must never become part of the archive. The
-  download-check and file-fetch transactions that *do* use the session are
-  recorded to the WARC -- but the literal `Cookie` header value in them is
-  redacted (`Cookie: [REDACTED]`) before writing, in `http_request()`,
-  unconditionally for any caller: a WARC is a public, permanent archive,
-  and a live session cookie inside one would let anyone who downloads it
-  hijack the account. Never hardcode a real session value into this repo;
-  each operator sets their own, locally, if they want this at all.
+  download-check and file-fetch transactions that *do* use the session ARE
+  recorded to the WARC with the `Cookie` header included as actually sent
+  -- an explicit operator choice: the WARC should show precisely what
+  happened. Operators who configure this are choosing to publish that
+  session value as part of the archive; never hardcode a real session
+  value into this repo, each operator sets their own, locally, if they want
+  this at all. (`Authorization` -- unused anywhere in this codebase today
+  -- still gets redacted by `http_request()` if one is ever added; only
+  `Cookie` was made an exception, on request.)
 
 **What either unlocks in practice is modest.** Sampling found the site's
 real, dominant gate is "the uploader specifically approved this account as a

@@ -250,21 +250,43 @@ def test_archive_file_needs_key_is_not_attempted():
 
 
 def test_extract_public_password():
-    """Real patterns found sampling real bowlroll.net descriptions (see
-    bowlcore.py for the ArchiveTeam uploader.jp precedent). Literal passwords
-    must be extracted; references elsewhere, computed values and explicit
-    followers-only language must not be mistaken for one."""
+    """Real patterns found sampling real bowlroll.net descriptions -- a
+    targeted web search, plus live random and recently-uploaded
+    download_key=true files pulled directly off the site (see bowlcore.py
+    for the ArchiveTeam uploader.jp precedent). Literal passwords must be
+    extracted in whatever real form they take; references elsewhere,
+    computed values, ordinary prose and explicit followers-only language
+    must not be mistaken for one."""
     cases = [
+        # literal, colon-separated
         ("Password/パスワード: betaMiku4", "betaMiku4"),
         ("**Password/パスワード**: osmikuv4x see readme", "osmikuv4x"),
         ("最新版READMEDLキー： ar844775", "ar844775"),
+        ("DEC741です。\n鍵:DEC741\n\n12.1 ファイルが...", "DEC741"),
+        ("PW: xyz123", "xyz123"),
+        # literal, NO separator at all -- real live samples
+        ("Pass nyannyan", "nyannyan"),
+        ("パスワード　「youmou」", "youmou"),  # full-width space + bracket-quoted
+        # references elsewhere (must not extract)
         ("パスワードはこちらです http://www.nicovideo.jp/watch/sm29804223", None),
         ("DL鍵12桁の数字： 動画投稿日時", None),
         ("DL鍵：8桁数字＝動画番号sm以下8桁+動画投稿日の月日4桁（足し算）", None),
-        ("パスワードは相互フォロワー限定 http://privatter.net/p/4", None),
         ("パスワードは動画の主コメに。", None),
         ("DLパスは公開画像に記載しています", None),
         ("DLパスsm31738209参照", None),
+        ("https://seiga.nicovideo.jp/seiga/im11906743", None),
+        ("2023年配布動画\n→https://www.nicovideo.jp/watch/sm42772675\n(PWはこちら↑)", None),
+        ("the password is https://www.youtube.com/watch?v=zHbSk81z7OI", None),
+        # explicitly private (must not extract even with a link present)
+        ("パスワードは相互フォロワー限定 http://privatter.net/p/4", None),
+        # ordinary prose mentioning the word, no value at all
+        ("Password: protected", None),
+        ("No password needed for this file.", None),
+        ("#魔法少女推活中\n本家 nogi\nust授权二次配布", None),
+        ("キーボードセット です", None),  # "キー" is just part of "keyboard" here
+        # bilingual label written in reverse order must not capture the
+        # second label word as if it were the value
+        ("パスワード Password :\nhttps://www.youtube.com/shorts/x", None),
         (None, None),
         ("", None),
     ]
@@ -272,8 +294,10 @@ def test_extract_public_password():
         got = bowlcore.extract_public_password(message)
         assert got == expected, (message, got, expected)
     print("test_core: extract_public_password finds a literal, "
-          "uploader-published password and nothing else -- not a reference "
-          "elsewhere, a computed value, or a followers-only one")
+          "uploader-published password in whatever real form it takes "
+          "(colon-separated, bare whitespace, bracket-quoted) and nothing "
+          "else -- not a reference elsewhere, a computed value, ordinary "
+          "prose, or a followers-only one")
 
 
 def test_archive_file_uses_extracted_password():
@@ -327,8 +351,9 @@ def test_archive_file_uses_extracted_password():
 def test_archive_file_session_fallback():
     """Anonymous download-check fails; a configured session retries it --
     getting a fresh, session-matched csrf_token first via a page fetch that
-    is NOT recorded to the WARC -- and succeeds. The literal cookie value
-    must never appear in the WARC's recorded request headers."""
+    is NOT recorded to the WARC -- and succeeds. (Whether the cookie itself
+    ends up recorded is tested separately, at the real http_request level --
+    see test_http_request_does_not_redact_cookie.)"""
     fid = "4"
     page = FAKE_PAGE.replace('data-id="329670"', 'data-id="4"').encode("utf-8")
     auth_page = page.replace(b"TESTTOKEN123", b"FRESHTOKEN456")
@@ -396,20 +421,19 @@ def test_archive_file_session_fallback():
     page_hits = [h for h, _ in recs if "WARC-Target-URI: https://bowlroll.net/file/4\r\n" in h]
     assert len(page_hits) == 2, "the authenticated page fetch must not be archived"
     print("test_core: a configured session is used only after the anonymous "
-          "attempt fails, and its page-fetch-for-a-token is not archived "
-          "(cookie redaction itself is tested separately, at the real "
-          "http_request level -- see test_http_request_redacts_cookie)")
+          "attempt fails, and its page-fetch-for-a-token is not archived")
 
 
-def test_http_request_redacts_cookie():
-    """The one guarantee that matters most here: even though a Cookie header
-    genuinely is sent on the wire (confirmed by the fake transport below
-    receiving it), the WARC-recorded copy of that request must never carry
-    the real value -- a WARC is a public, permanent archive, and leaking a
-    live session into one would let anyone who downloads it hijack the
-    account. Mocks urllib.request.urlopen itself (not bowlcore.http_request)
-    so http_request()'s own redaction code actually runs, rather than being
-    bypassed by a higher-level test double."""
+def test_http_request_does_not_redact_cookie():
+    """Per explicit operator instruction, Cookie is recorded as actually
+    sent, not redacted -- the WARC should show precisely what happened,
+    including which session was used. Authorization stays redacted (nothing
+    in this codebase sends one today, but it defaults to the more
+    conservative choice if one is ever added) -- so this also confirms the
+    redaction mechanism itself still works, just scoped differently now.
+    Mocks urllib.request.urlopen itself (not bowlcore.http_request) so
+    http_request()'s own header-recording code actually runs, rather than
+    being bypassed by a higher-level test double."""
     import urllib.request
     import urllib.error
     import io as _io
@@ -444,18 +468,21 @@ def test_http_request_redacts_cookie():
     urllib.request.urlopen = fake_urlopen
     try:
         status, body, hdrs = bowlcore.http_request(
-            "https://bowlroll.net/secret-page", headers={"Cookie": "brid=SECRET_VALUE"})
+            "https://bowlroll.net/secret-page",
+            headers={"Cookie": "brid=SECRET_VALUE", "Authorization": "Bearer xyz"})
     finally:
         urllib.request.urlopen = real_urlopen
 
-    # the real transport really did carry the real cookie...
+    # the real transport really did carry both...
     assert sent_headers.get("Cookie") == "brid=SECRET_VALUE", sent_headers
-    # ...but the recorded copy, which is what ends up in the WARC, must not
+    assert sent_headers.get("Authorization") == "Bearer xyz", sent_headers
+    # ...and the recorded copy keeps Cookie as sent (explicit operator
+    # choice), but still redacts Authorization
     recorded = dict(hdrs["__request_headers__"])
-    assert recorded.get("Cookie") == "[REDACTED]", recorded
-    assert "SECRET_VALUE" not in str(hdrs["__request_headers__"])
-    print("test_core: http_request() sends a real Cookie header on the wire "
-          "but redacts its value in the copy recorded for the WARC")
+    assert recorded.get("Cookie") == "brid=SECRET_VALUE", recorded
+    assert recorded.get("Authorization") == "[REDACTED]", recorded
+    print("test_core: http_request() records Cookie as actually sent, but "
+          "still redacts Authorization")
 
 
 def test_archive_file_not_found():
@@ -577,7 +604,7 @@ def main():
     test_extract_public_password()
     test_archive_file_uses_extracted_password()
     test_archive_file_session_fallback()
-    test_http_request_redacts_cookie()
+    test_http_request_does_not_redact_cookie()
     test_archive_file_not_found()
     test_fetch_image_graceful_failure()
     test_archive_profile_success()
