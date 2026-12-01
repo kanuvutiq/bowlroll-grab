@@ -53,6 +53,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import warcutil
+
 BASE = "https://bowlroll.net"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
@@ -320,23 +322,42 @@ def extract_public_password(message):
 # --------------------------------------------------------------------------
 def _record(warc, rtype, url, status, body, hdrs, ctype):
     if warc is None:
-        return
+        return None
     head = hdrs.get("__raw_head__")
-    warc.write_record(rtype, url, body, ctype, http_head=head,
-                      ip=hdrs.get("__ip__"),
-                      request_line=hdrs.get("__request_line__"),
-                      request_headers=hdrs.get("__request_headers__"))
+    return warc.write_record(rtype, url, body, ctype, http_head=head,
+                             ip=hdrs.get("__ip__"),
+                             request_line=hdrs.get("__request_line__"),
+                             request_headers=hdrs.get("__request_headers__"))
 
 
-def fetch_image(url, out_dir, out_name, warc, log):
+def fetch_image(url, out_dir, out_name, warc, log, seen_images=None):
     """Fetch and archive one image (a file's thumbnail, a user's avatar).
     Avatars are frequently hosted off bowlroll.net entirely (Twitter/
     Facebook/GitHub profile-picture proxies) -- fetched and WARCed all the
     same, since losing the page without its own illustration is exactly the
     kind of incomplete capture this project exists to avoid. Returns the
     local path, or None if the fetch failed (never raises: a broken avatar
-    link must not fail the whole item)."""
+    link must not fail the whole item) or was deduped (see below).
+
+    `seen_images`, when given, is a dict the caller owns across a whole
+    batch (one multi-item WARC): the exact same image url turning up twice
+    -- confirmed real and common, not hypothetical, by sampling real
+    profiles: many accounts with no custom avatar share the literal same
+    `storage-user-icon.bowlroll.net/icon_none.png` url, and plenty more
+    share Twitter's own generic `default_profile_normal.png` -- is not
+    re-fetched or re-stored; a `revisit` record is written instead (ISO
+    28500: duplicate content, not a second download or a second copy in the
+    WARC), the same rule this project's deviantart.com sibling (da-archiver)
+    applies to a deviation image repeated across pages.
+    """
     if not url:
+        return None
+    if seen_images is not None and url in seen_images:
+        prior = seen_images[url]
+        if warc is not None:
+            warc.write_revisit(url, url, prior["date"], prior["digest"])
+        log("  image already archived this batch (%s); wrote a revisit "
+            "record instead of re-fetching" % url)
         return None
     try:
         status, body, hdrs = http_request(url)
@@ -344,10 +365,13 @@ def fetch_image(url, out_dir, out_name, warc, log):
         log("  image fetch failed %s: %s" % (url, exc))
         return None
     ctype = hdrs.get("Content-Type", "application/octet-stream").split(";")[0]
-    _record(warc, "response", url, status, body, hdrs, ctype)
+    result = _record(warc, "response", url, status, body, hdrs, ctype)
     if status != 200:
         log("  image fetch %s -> HTTP %s" % (url, status))
         return None
+    if seen_images is not None and result is not None:
+        date, _record_id = result
+        seen_images[url] = {"date": date, "digest": warcutil.sha1_digest(body)}
     ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif",
           "image/webp": ".webp"}.get(ctype, "")
     path = os.path.join(out_dir, out_name + ext)
@@ -472,9 +496,16 @@ def _try_one_download(file_id, out_dir, rec, csrf_token, page_url, warc, log,
 
 
 def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
-                 session_cookie=None):
+                 session_cookie=None, seen_images=None):
     """Archive everything public about one file, and its bytes if a
     download is let through. Returns a manifest dict.
+
+    `seen_images`, when given, is a dict the caller owns across a whole
+    batch (one multi-item WARC): passed straight through to fetch_image()
+    for the thumbnail, so the exact same image url repeated across several
+    files in one batch is deduped via a `revisit` record instead of
+    re-fetched -- see fetch_image's docstring for why this is a real,
+    measured case here, not a hypothetical one.
 
     `session_cookie` is entirely optional and off by default: an operator's
     own bowlroll.net session (e.g. `"brid=..."`), used ONLY as a fallback
@@ -523,7 +554,8 @@ def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
 
     thumb_url = parse_og_image(html)
     rec["thumbnail_path"] = fetch_image(
-        thumb_url, out_dir, "file_%s_thumbnail" % file_id, warc, log)
+        thumb_url, out_dir, "file_%s_thumbnail" % file_id, warc, log,
+        seen_images=seen_images)
     if delay:
         time.sleep(delay)
 
@@ -622,11 +654,18 @@ def fetch_displayed_files_all(user_id, r18, warc, log, delay):
     return files
 
 
-def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print):
+def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print,
+                    seen_images=None):
     """Archive a user's profile page: bio fields, avatar, the profile page's
     own recent-uploads widget (`/api/user/<id>/latest-files`), and the
     complete file listing from its "ファイル一覧" tab
     (`/api/user/<id>/displayed-files`, paginated). Returns a manifest dict.
+
+    `seen_images`, when given, is a dict the caller owns across a whole
+    batch: passed straight through to fetch_image() for the avatar, so
+    accounts sharing the literal same avatar url within one batch (very
+    common -- see fetch_image's docstring) are deduped via a `revisit`
+    record instead of re-fetched.
     """
     rec = {"id": user_id, "status": None, "page_url": None, "init": None,
           "title": None, "avatar_path": None, "recent_files": None,
@@ -655,7 +694,8 @@ def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print):
 
     avatar_url = parse_og_image(html)
     rec["avatar_path"] = fetch_image(
-        avatar_url, out_dir, "user_%s_avatar" % user_id, warc, log)
+        avatar_url, out_dir, "user_%s_avatar" % user_id, warc, log,
+        seen_images=seen_images)
     if delay:
         time.sleep(delay)
 

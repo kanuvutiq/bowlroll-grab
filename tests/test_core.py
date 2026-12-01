@@ -526,6 +526,55 @@ def test_fetch_image_graceful_failure():
           "missing url or a failed fetch")
 
 
+def test_fetch_image_dedup_via_seen_images():
+    """The exact same image url recurring within one batch -- real and
+    common for avatars specifically (many accounts share bowlroll's own
+    default "no icon" url, or Twitter's default avatar, confirmed by
+    sampling real profiles) -- must not be re-fetched: a `revisit` record,
+    not a second real request."""
+    calls = []
+
+    def fake(url, **kw):
+        calls.append(url)
+        body = b"\xff\xd8\xff\xe0SHARED"
+        head = b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n\r\n"
+        return 200, body, {"Content-Type": "image/jpeg", "__raw_head__": head,
+                          "__request_line__": "GET / HTTP/1.1",
+                          "__request_headers__": [("Host", "x")],
+                          "__ip__": "127.0.0.1", "__final_url__": url}
+
+    real = bowlcore.http_request
+    bowlcore.http_request = fake
+    tmp = tempfile.mkdtemp()
+    warc_path = os.path.join(tmp, "t.warc.gz")
+    w = WarcWriter(warc_path)
+    seen = {}
+    shared_url = "https://storage-user-icon.bowlroll.net/icon_none.png"
+    try:
+        p1 = bowlcore.fetch_image(shared_url, tmp, "user_1_avatar", w,
+                                  lambda *_: None, seen_images=seen)
+        p2 = bowlcore.fetch_image(shared_url, tmp, "user_2_avatar", w,
+                                  lambda *_: None, seen_images=seen)
+    finally:
+        w.close()
+        bowlcore.http_request = real
+
+    assert p1 is not None, "the first occurrence must still be fetched and saved"
+    assert p2 is None, "a deduped repeat has no local file of its own"
+    assert calls == [shared_url], (
+        "the second occurrence must not hit the network at all: %r" % calls)
+
+    import warcutil
+    recs = list(warcutil.read_records(warc_path))
+    types_seen = [l.split(": ", 1)[1] for h, _ in recs for l in h.split("\r\n")
+                 if l.startswith("WARC-Type:")]
+    assert types_seen.count("response") == 1
+    assert types_seen.count("revisit") == 1
+    print("test_core: fetch_image dedupes a repeated image url within one "
+          "batch via seen_images -- one real fetch, one revisit record, no "
+          "second network request")
+
+
 def test_archive_profile_success():
     table = {
         "https://bowlroll.net/user/771977":
@@ -607,6 +656,7 @@ def main():
     test_http_request_does_not_redact_cookie()
     test_archive_file_not_found()
     test_fetch_image_graceful_failure()
+    test_fetch_image_dedup_via_seen_images()
     test_archive_profile_success()
     test_archive_profile_not_found()
     print("test_core: all assertions passed")

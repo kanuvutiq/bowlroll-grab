@@ -141,6 +141,25 @@ itself, not just its page) -- identical in spirit to how real ArchiveTeam
 preservation target. Flagged here rather than silently decided either way;
 a real ArchiveTeam review should weigh in before this runs at scale.
 
+### Before you run this: concurrency and IP visibility
+
+ArchiveTeam project channel topics conventionally state a recommended
+concurrency and flag anything an operator should know; this project has no
+channel to have stated them in, so: **recommended concurrency: 2** per
+warrior instance. `bowlroll.net/robots.txt` declares no `Crawl-delay` at all
+(unlike deviantart.com's, which specifies `1`) -- `DELAY` (`BR_DELAY`,
+default 2.0s between sub-items) is this project's own, more conservative
+choice, not something the site asks for, and it has not been tested at any
+concurrency from any warrior-like IP, so 2 is a precautionary default
+pending real-world reports, not a measured ceiling.
+
+And: running this exposes your public IP to bowlroll.net, to whatever
+third-party host serves an avatar (Twitter/Facebook/GitHub's own
+profile-picture proxies), and to ArchiveTeam's tracker/rsync target when
+reporting progress and uploading (ordinary server-side connection logging
+in every case) -- neither is specific to this project, but AT's convention
+is to say so.
+
 ## Setup instructions
 
 ### Docker (recommended)

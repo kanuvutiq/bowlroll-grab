@@ -254,10 +254,20 @@ class ArchiveItem(SimpleTask):
         done, bad = [], []
         gated = 0
         archive_fn = {"file": bowlcore.archive_file, "user": bowlcore.archive_profile}
+        # Shared across every sub-item in this one batch: an avatar/thumbnail
+        # url repeated -- confirmed real and common for avatars specifically,
+        # not hypothetical (many accounts with no custom picture share the
+        # literal same default icon url) -- used to be re-fetched and
+        # re-stored in full every time it recurred, with no record at all
+        # tying the repeats together. Intra-WARC only -- a single warrior has
+        # no way to know what any other warrior (or its own past runs)
+        # already archived.
+        seen_images = {}
         try:
             for sub in item["subitems"]:
                 try:
-                    kwargs = {"warc": warc, "delay": 0.3, "log": item.log_output}
+                    kwargs = {"warc": warc, "delay": 0.3, "log": item.log_output,
+                             "seen_images": seen_images}
                     if sub["type"] == "file":
                         # SESSION_COOKIE only ever applies to the file
                         # download fallback -- archive_profile has no such
