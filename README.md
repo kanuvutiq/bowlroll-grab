@@ -226,3 +226,8 @@ python3 -c "import bowlcore; print(bowlcore.archive_profile('771977', '/tmp/out'
 
 This hasn't gone through ArchiveTeam's review process yet -- there is no
 official channel for it. Open an issue here in the meantime.
+
+See `SUBMISSION.md` for the short-form reviewer brief: why this project
+exists now (a same-community precedent site's recent total shutdown, and
+bowlroll.net's own operators publicly fielding "are you next" questions),
+a real sampled corpus-size estimate, and what's still open.
