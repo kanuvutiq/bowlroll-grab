@@ -1,7 +1,8 @@
 """bowlcore.py - archive bowlroll.net files and user profiles: file pages
-(description, tags, comments, related-file links, thumbnail), profile pages
-(bio fields, avatar, recent-uploads widget) -- all public, no account needed
--- plus a file's own bytes when, and only when, an anonymous request is
+(description, tags, comments, related-file links, thumbnail, outlinks),
+profile pages (bio fields, self-introduction text, avatar, recent-uploads
+widget, complete file listing, outlinks) -- all public, no account needed --
+plus a file's own bytes when, and only when, an anonymous request is
 actually let through.
 
 bowlroll.net lets anyone view a file's page with no account at all, but
@@ -29,14 +30,24 @@ exercising each one against real, live file pages:
     GET  /api/file/<id>/into-files         related/linked files
     POST /api/file/<id>/download-check     -> {"url": "..."} iff allowed
     GET  /user/<id>                       profile page shell + embedded bio
+    GET  /api/user/<id>/message            self-introduction text ("説明文" --
+                                           bowlroll's own label for it)
     GET  /api/user/<id>/latest-files       the profile page's own recent-
                                            uploads widget (capped, not a full
                                            listing -- see archive_profile)
+    GET  /api/user/<id>/displayed-files    the complete file listing from the
+                                           "ファイル一覧" tab, paginated
 
 Both page shells also carry their illustration as a standard OpenGraph
 `<meta property="og:image">` tag (the file's thumbnail; the user's avatar,
 frequently hosted off-site entirely on Twitter/Facebook/GitHub's own
 profile-picture proxy) -- fetched and archived the same as everything else.
+
+Plain external links found in a file's description/comments, or a user's
+self-introduction/linked site, are collected as `outlinks` -- candidates for
+ArchiveTeam's URLTeam/`urls-grab` project, which is populated from curated
+files in `ArchiveTeam/urls-sources`, not a live per-grab submission API, so
+nothing is actually sent anywhere (see extract_outlinks).
 
 User ids are, like file ids, a bare sequential integer space starting at 1
 (confirmed by sampling low ids and the current frontier via
@@ -318,6 +329,52 @@ def extract_public_password(message):
 
 
 # --------------------------------------------------------------------------
+# outlinks: candidates for ArchiveTeam's URLTeam / urls-grab
+# --------------------------------------------------------------------------
+# bowlroll.net's own domains, including its two CDN hosts: links to these
+# resolve back onto bowlroll.net itself, which this archiver already covers
+# directly, so they are not "outlinks" in the sense a human curating
+# ArchiveTeam/urls-sources would care about.
+_INTERNAL_DOMAINS = ("bowlroll.net", "storage-file-image.bowlroll.net",
+                    "storage-user-icon.bowlroll.net")
+_OUTLINK_RE = re.compile(r'https?://[^\s<>"\')\]]+')
+
+
+def extract_outlinks(texts):
+    """External links found in a file's description/comments, or a user's
+    linked site -- a description that links to the real niconico video or
+    seiga page a password lives on (see extract_public_password) is exactly
+    the kind of candidate this exists for, same role it plays for the
+    actual password in that other case: public information the uploader
+    chose to put there, collected, not fetched further.
+
+    `texts`: an iterable of plain-text strings to scan (the caller decides
+    which fields are in scope -- see archive_file/archive_profile).
+
+    This does NOT submit anywhere: ArchiveTeam's URLTeam/`urls-grab` is
+    populated from curated files in `ArchiveTeam/urls-sources`, not a live
+    per-grab submission API, so there is nothing to call (confirmed by
+    checking -- this project's deviantart.com sibling, da-archiver, reached
+    the same conclusion and documents it the same way). This only collects
+    candidates as a manifest/WARC sidecar for a human to curate later.
+    """
+    seen, out = set(), []
+    for text in texts:
+        if not text:
+            continue
+        for url in _OUTLINK_RE.findall(text):
+            url = url.rstrip(").,;:!?’'\"")
+            host = (urllib.parse.urlsplit(url).hostname or "").lower()
+            if not host or any(host == d or host.endswith("." + d)
+                              for d in _INTERNAL_DOMAINS):
+                continue
+            if url not in seen:
+                seen.add(url)
+                out.append(url)
+    return out
+
+
+# --------------------------------------------------------------------------
 # archiving one file
 # --------------------------------------------------------------------------
 def _record(warc, rtype, url, status, body, hdrs, ctype):
@@ -328,6 +385,23 @@ def _record(warc, rtype, url, status, body, hdrs, ctype):
                              ip=hdrs.get("__ip__"),
                              request_line=hdrs.get("__request_line__"),
                              request_headers=hdrs.get("__request_headers__"))
+
+
+def write_outlinks_sidecar(page_url, outlinks, out_dir, name_prefix, warc):
+    """Local file + WARC `resource` record for a page's outlinks, same
+    convention as the comments/tags/message sidecars -- see extract_outlinks
+    for what this is (and is not) for."""
+    if not outlinks:
+        return None
+    path = os.path.join(out_dir, name_prefix + ".outlinks.txt")
+    os.makedirs(out_dir, exist_ok=True)
+    text = "\n".join(outlinks) + "\n"
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    if warc is not None:
+        warc.write_record("resource", page_url + "#outlinks.txt",
+                          text.encode("utf-8"), "text/plain")
+    return path
 
 
 def fetch_image(url, out_dir, out_name, warc, log, seen_images=None):
@@ -527,7 +601,7 @@ def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
     rec = {"id": file_id, "status": None, "page_url": None, "init": None,
           "details": None, "message": None, "tags": None, "comments": [],
           "into_files": None, "download": None, "password_extracted": False,
-          "file_path": None,
+          "file_path": None, "outlinks": [],
           "bytes": None, "thumbnail_path": None}
 
     page_url = "%s/file/%s" % (BASE, file_id)
@@ -573,6 +647,12 @@ def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
             time.sleep(delay)
 
     rec["comments"] = fetch_comments_all(file_id, warc, log, delay)
+
+    texts = [(rec.get("message") or {}).get("message")]
+    texts += [c.get("comment") for c in rec["comments"]]
+    rec["outlinks"] = extract_outlinks(texts)
+    write_outlinks_sidecar(page_url, rec["outlinks"], out_dir,
+                          "file_%s" % file_id, warc)
 
     needs_key = init.get("download_key") == "true"
     password = None
@@ -656,10 +736,13 @@ def fetch_displayed_files_all(user_id, r18, warc, log, delay):
 
 def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print,
                     seen_images=None):
-    """Archive a user's profile page: bio fields, avatar, the profile page's
-    own recent-uploads widget (`/api/user/<id>/latest-files`), and the
-    complete file listing from its "ファイル一覧" tab
-    (`/api/user/<id>/displayed-files`, paginated). Returns a manifest dict.
+    """Archive a user's profile page: bio fields, avatar, self-introduction
+    text (`/api/user/<id>/message` -- bowlroll's own label for this field is
+    "説明文", "description text"; shown as "not entered" on a page with
+    none), the profile page's own recent-uploads widget
+    (`/api/user/<id>/latest-files`), and the complete file listing from its
+    "ファイル一覧" tab (`/api/user/<id>/displayed-files`, paginated). Returns
+    a manifest dict.
 
     `seen_images`, when given, is a dict the caller owns across a whole
     batch: passed straight through to fetch_image() for the avatar, so
@@ -668,8 +751,8 @@ def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print,
     record instead of re-fetched.
     """
     rec = {"id": user_id, "status": None, "page_url": None, "init": None,
-          "title": None, "avatar_path": None, "recent_files": None,
-          "displayed_files": None}
+          "title": None, "message": None, "avatar_path": None,
+          "recent_files": None, "displayed_files": None, "outlinks": []}
 
     page_url = "%s/user/%s" % (BASE, user_id)
     rec["page_url"] = page_url
@@ -699,6 +782,17 @@ def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print,
     if delay:
         time.sleep(delay)
 
+    msg_url = "%s/api/user/%s/message" % (BASE, user_id)
+    s, b, h = http_request(msg_url)
+    _record(warc, "response", msg_url, s, b, h, "application/json")
+    if s == 200:
+        try:
+            rec["message"] = json.loads(b.decode("utf-8", "replace"))
+        except ValueError:
+            pass
+    if delay:
+        time.sleep(delay)
+
     r18 = init.get("r18_flag") == "true"
     url = "%s/api%s/user/%s/latest-files" % (BASE, "/r18" if r18 else "", user_id)
     s, b, h = http_request(url)
@@ -712,6 +806,14 @@ def archive_profile(user_id, out_dir, warc=None, delay=0.0, log=print,
         time.sleep(delay)
 
     rec["displayed_files"] = fetch_displayed_files_all(user_id, r18, warc, log, delay)
+
+    texts = [(rec.get("message") or {}).get("message")]
+    site = init.get("site")
+    if site:
+        texts.append(site if site.startswith("http") else "https://" + site)
+    rec["outlinks"] = extract_outlinks(texts)
+    write_outlinks_sidecar(page_url, rec["outlinks"], out_dir,
+                          "user_%s" % user_id, warc)
 
     rec["status"] = "archived"
     return rec

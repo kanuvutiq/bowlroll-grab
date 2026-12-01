@@ -300,6 +300,25 @@ def test_extract_public_password():
           "prose, or a followers-only one")
 
 
+def test_extract_outlinks():
+    texts = [
+        "see https://www.nicovideo.jp/watch/sm29804223 for details.",
+        "also https://bowlroll.net/file/1 (internal, must be excluded)",
+        "and https://storage-file-image.bowlroll.net/x (internal CDN, excluded)",
+        None,  # must not raise on a missing field
+        "duplicate: https://www.nicovideo.jp/watch/sm29804223 again",
+        "trailing punctuation: https://example.org/path), end.",
+    ]
+    got = bowlcore.extract_outlinks(texts)
+    assert got == ["https://www.nicovideo.jp/watch/sm29804223",
+                   "https://example.org/path"], got
+    assert bowlcore.extract_outlinks([]) == []
+    assert bowlcore.extract_outlinks([None, ""]) == []
+    print("test_core: extract_outlinks collects external links, dedupes "
+          "them, strips trailing punctuation, and excludes bowlroll's own "
+          "domains (including its CDN hosts)")
+
+
 def test_archive_file_uses_extracted_password():
     fid = "3"
     page = (FAKE_PAGE.replace('data-id="329670"', 'data-id="3"')
@@ -581,6 +600,9 @@ def test_archive_profile_success():
             (200, FAKE_PROFILE_PAGE.encode("utf-8"), "text/html"),
         "https://pbs.twimg.com/profile_images/x/y.jpg":
             (200, b"\xff\xd8\xff\xe0FAKEJPEG", "image/jpeg"),
+        "https://bowlroll.net/api/user/771977/message":
+            (200, {"status": "success", "message": "hi, see https://example.org/me"},
+             "application/json"),
         "https://bowlroll.net/api/user/771977/latest-files":
             (200, {"status": "success", "files": [{"id": 1, "title": "x"}]},
              "application/json"),
@@ -608,19 +630,24 @@ def test_archive_profile_success():
     assert open(rec["avatar_path"], "rb").read() == b"\xff\xd8\xff\xe0FAKEJPEG"
     assert rec["recent_files"]["files"][0]["title"] == "x"
     assert [f["id"] for f in rec["displayed_files"]] == [1, 2]
+    assert rec["message"]["message"] == "hi, see https://example.org/me"
+    # the self-intro message AND the structured "site" field both count
+    assert set(rec["outlinks"]) == {"https://example.org/me",
+                                    "https://twitter.com/WTHN_Ross"}, rec["outlinks"]
 
     import warcutil
     recs = list(warcutil.read_records(warc_path))
     types_seen = [l.split(": ", 1)[1] for h, _ in recs for l in h.split("\r\n")
                  if l.startswith("WARC-Type:")]
-    # warcinfo + page + avatar + latest-files + displayed-files, each
-    # paired with a request
+    # warcinfo + page + avatar + message + latest-files + displayed-files
+    # (each paired with a request) + one outlinks sidecar (unpaired resource)
     assert types_seen.count("warcinfo") == 1
-    assert types_seen.count("response") == 4, types_seen
-    assert types_seen.count("request") == 4, types_seen
+    assert types_seen.count("response") == 5, types_seen
+    assert types_seen.count("request") == 5, types_seen
+    assert types_seen.count("resource") == 1, types_seen
     print("test_core: archive_profile captures the page, avatar, "
-          "recent-uploads widget and complete displayed-files listing as "
-          "real response/request pairs")
+          "self-introduction text, recent-uploads widget, complete "
+          "displayed-files listing, and outlinks found in either")
 
 
 def test_archive_profile_not_found():
@@ -651,6 +678,7 @@ def main():
     test_archive_file_gated()
     test_archive_file_needs_key_is_not_attempted()
     test_extract_public_password()
+    test_extract_outlinks()
     test_archive_file_uses_extracted_password()
     test_archive_file_session_fallback()
     test_http_request_does_not_redact_cookie()

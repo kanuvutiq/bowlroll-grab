@@ -93,7 +93,7 @@ import bowlcore                                            # noqa: E402
 from warcutil import WarcWriter, SOFTWARE, fetch_zstd_dict_meta  # noqa: E402
 
 ###########################################################################
-VERSION = "20261202.02"
+VERSION = "20261202.03"
 USER_AGENT = bowlcore.UA
 OPERATOR = "Archive Team"
 TRACKER_ID = "bowlroll"
@@ -222,10 +222,12 @@ def _result_summary(d):
                "downloaded": (rec.get("download") or {}).get("ok"),
                "bytes": rec.get("bytes"),
                "has_thumbnail": bool(rec.get("thumbnail_path")),
-               "password_extracted": rec.get("password_extracted", False)}
+               "password_extracted": rec.get("password_extracted", False),
+               "outlinks": rec.get("outlinks") or []}
     return {"name": d["name"], "id": rec["id"], "title": rec.get("title"),
            "has_avatar": bool(rec.get("avatar_path")),
-           "displayed_files_count": len(rec.get("displayed_files") or [])}
+           "displayed_files_count": len(rec.get("displayed_files") or []),
+           "outlinks": rec.get("outlinks") or []}
 
 
 class ArchiveItem(SimpleTask):

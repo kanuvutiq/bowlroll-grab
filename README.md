@@ -11,9 +11,15 @@ project covering this site.
 
 Every file's page -- title, uploader, description, tags, comments,
 related-file links, thumbnail, checksums -- and every uploader's profile
-page -- bio fields, avatar, their page's own recent-uploads widget and
-complete file listing -- is visible to anyone with no account, and archived
-unconditionally. **Downloading** the file itself is a separate, per-file
+page -- bio fields, self-introduction text, avatar, their page's own
+recent-uploads widget and complete file listing -- is visible to anyone with
+no account, and archived unconditionally. External links found in a
+description, in comments, or in a profile's self-introduction/linked site
+are also collected (`outlinks` -- candidates for ArchiveTeam's URLTeam, see
+`bowlcore.extract_outlinks()`; nothing is actually submitted anywhere, since
+that project is populated from curated files in `ArchiveTeam/urls-sources`,
+not a live per-grab API -- this project's deviantart.com sibling reached the
+same conclusion). **Downloading** the file itself is a separate, per-file
 permission the uploader sets (`download_control`): `public` (anyone), `login`
 (any account), `permission` (the uploader's individually-approved followers
 only), or `private`/`expired`/`limited` (nobody, or nobody more).
@@ -96,6 +102,7 @@ GET  /api/file/<id>/comments?page=N    comments (paginated)
 GET  /api/file/<id>/into-files         related/linked files
 POST /api/file/<id>/download-check     -> {"url": "..."} iff allowed
 GET  /user/<id>                        profile page shell + embedded bio
+GET  /api/user/<id>/message            self-introduction text (説明文)
 GET  /api/user/<id>/latest-files       the profile page's home-tab recent-
                                         activity widget (capped by design)
 GET  /api/user/<id>/displayed-files    the "ファイル一覧" tab's COMPLETE file
