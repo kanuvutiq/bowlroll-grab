@@ -47,13 +47,16 @@ Plain external links found in a file's description/comments, or a user's
 self-introduction/linked site, are collected as `outlinks` -- candidates for
 ArchiveTeam's URLs project (tracker `urls`, IA collection `archiveteam_urls`;
 NOT the older, unrelated URLTeam project, which only archives URL-shortener
-mappings like bit.ly). Getting them INTO that project is a manual, human
-step (compress the list, upload via transfer.archivete.am using a token
-obtained from a channel op, then share the resulting link in the URLs
-project's own IRC channel -- there is no submission API), which this
-unattended pipeline cannot do by itself; see extract_outlinks for what is
-and isn't a candidate, and the sidecar/WARC resource record each one is
-written to.
+mappings like bit.ly). ArchiveTeam's real, official `*-grab` projects feed
+these into the URLs project automatically at archive time via a live
+backfeed API (`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`,
+confirmed directly from deviantart-grab/reddit-grab/etc.'s own source, see
+warcutil.submit_backfeed's docstring) -- `pipeline.py` implements the
+identical mechanism behind an explicit, off-by-default operator setting,
+since `<key>` is a project-and-queue-specific credential only ArchiveTeam
+issues once a project is registered, which this one isn't. See
+extract_outlinks for what is and isn't a candidate, and the sidecar/WARC
+resource record each one gets regardless of whether backfeed is configured.
 
 User ids are, like file ids, a bare sequential integer space starting at 1
 (confirmed by sampling low ids and the current frontier via

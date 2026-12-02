@@ -153,14 +153,18 @@ surfaced concretely by the random sampling done for §2:
   comments and a profile's self-introduction + linked-site field, written
   as a `.outlinks.txt` sidecar and a WARC `resource` record, as candidates
   for ArchiveTeam's **URLs** project (tracker `urls`; not the older,
-  unrelated URLTeam project). Not submitted there automatically: the real
-  path into that project is a manual, human step (compress the list,
-  upload via transfer.archivete.am with an IRC-issued token, share the
-  link in the URLs project's channel — there is no submission API this
-  pipeline could call), confirmed by checking that project's own wiki page,
-  not assumed; the deviantart.com sibling collects and documents its
-  outlinks the same way and doesn't submit them either (checked its code
-  directly, not just its docs).
+  unrelated URLTeam project). ArchiveTeam's real, official `*-grab`
+  projects submit these automatically at archive time via a live backfeed
+  API (`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`) — confirmed
+  directly from `deviantart-grab`'s, `reddit-grab`'s, and several other
+  official projects' own source, not assumed; this project implements the
+  identical mechanism (`warcutil.submit_backfeed()`), gated behind an
+  explicit `BR_URLS_BACKFEED_KEY` operator setting. It ships **off**, since
+  `<key>` is a project-and-queue-specific credential only ArchiveTeam
+  issues once a project is registered, which this one isn't — an earlier
+  version of this document wrongly said no automated path existed at all;
+  it does, this project just has no credential for it yet, the same
+  category of gap as not having a real tracker (§5).
 * **A profile's self-introduction text** (`GET /api/user/<id>/message`) was
   a real, working, previously-untraced endpoint, found while re-scanning
   the profile page's JS bundle for this sweep. Now fetched and recorded.

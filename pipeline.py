@@ -90,7 +90,8 @@ except NameError:
     HERE = os.getcwd()
 sys.path.insert(0, HERE)   # bowlcore.py/warcutil.py live right here, repo root
 import bowlcore                                            # noqa: E402
-from warcutil import WarcWriter, SOFTWARE, fetch_zstd_dict_meta  # noqa: E402
+from warcutil import WarcWriter, SOFTWARE, fetch_zstd_dict_meta, \
+    submit_backfeed                                        # noqa: E402
 
 ###########################################################################
 VERSION = "20261202.04"
@@ -128,6 +129,21 @@ DELAY = float(os.environ.get("BR_DELAY", "2.0"))
 # here: each operator sets this locally, for their own account, never
 # committed. The published repo ships with this unset, i.e. fully anonymous.
 SESSION_COOKIE = os.environ.get("BR_SESSION_COOKIE") or None
+
+# Entirely optional, off by default: ArchiveTeam's real, live, automated path
+# for feeding a grab's discovered outlinks into the separate URLs project
+# (tracker `urls`) -- confirmed from the official *-grab projects' own lua
+# sources (see warcutil.submit_backfeed's docstring for the citations), not
+# speculative. The key is a project-and-queue-specific credential only
+# ArchiveTeam issues when a project is actually registered; this project has
+# none (see README/SUBMISSION.md -- no tracker, no project id, same
+# situation as the tracker/rsync upload itself), so this stays unset, and
+# submission falls back to the sidecar-only collection it has always done.
+# NEVER set this to another project's real key (e.g. deviantart-grab's own
+# `urls-fx8zdet5bt0erac4`) -- that would submit this project's discovered
+# outlinks into a live production queue under someone else's project
+# identity, without authorization.
+URLS_BACKFEED_KEY = os.environ.get("BR_URLS_BACKFEED_KEY") or None
 
 try:
     import zstandard                                       # noqa: F401
@@ -309,6 +325,21 @@ class ArchiveItem(SimpleTask):
                 fh.write("%s\n" % name)
         item["bad_items"] = [b[0] for b in bad]
         item["bad_item_reasons"] = dict(bad)
+
+        # Real, automated submission to ArchiveTeam's URLs project, when an
+        # operator has one of its own (see URLS_BACKFEED_KEY above) -- off
+        # by default, sidecar-only otherwise, same as always.
+        if URLS_BACKFEED_KEY:
+            all_outlinks = []
+            seen_outlinks = set()
+            for d in done:
+                for url in (d["record"].get("outlinks") or []):
+                    if url not in seen_outlinks:
+                        seen_outlinks.add(url)
+                        all_outlinks.append(url)
+            if all_outlinks:
+                submit_backfeed(all_outlinks, URLS_BACKFEED_KEY,
+                               log=item.log_output)
 
         with open("%(item_dir)s/%(warc_file_base)s_data.txt" % item, "w",
                   encoding="utf-8") as fh:

@@ -268,6 +268,47 @@ def test_archive_item_mixed_file_and_user():
           "applies to files")
 
 
+def test_archive_item_submits_backfeed_when_key_configured():
+    """Off by default (URLS_BACKFEED_KEY unset, as shipped): no call at all.
+    When an operator configures a real key, outlinks collected across the
+    whole batch are deduped and submitted in one call."""
+    tmp = tempfile.mkdtemp()
+    real_file, real_profile = bowlcore.archive_file, bowlcore.archive_profile
+    real_submit = P.submit_backfeed
+    calls = []
+
+    bowlcore.archive_file = lambda fid, d, warc=None, delay=0.0, log=print, session_cookie=None, seen_images=None: {
+        "id": fid, "status": "archived", "details": {"filename": "x.zip"},
+        "download": {"ok": True}, "bytes": 1, "thumbnail_path": None,
+        "outlinks": ["https://a.example/1", "https://shared.example/x"]}
+    bowlcore.archive_profile = lambda uid, d, warc=None, delay=0.0, log=print, seen_images=None: {
+        "id": uid, "status": "archived", "title": "Someone - BowlRoll",
+        "avatar_path": None,
+        "outlinks": ["https://shared.example/x", "https://b.example/2"]}
+    P.submit_backfeed = lambda items, key, log=print: calls.append((list(items), key))
+    try:
+        item = _fake_item(tmp, name="file:1\0user:2")
+        P.URLS_BACKFEED_KEY = None
+        P.ArchiveItem().process(item)
+        assert calls == []   # unset by default -> never called
+
+        item2 = _fake_item(tmp, name="file:1\0user:2")
+        P.URLS_BACKFEED_KEY = "urls-testkey123"
+        P.ArchiveItem().process(item2)
+        assert len(calls) == 1
+        items, key = calls[0]
+        assert key == "urls-testkey123"
+        assert sorted(items) == sorted(
+            ["https://a.example/1", "https://shared.example/x", "https://b.example/2"])
+    finally:
+        bowlcore.archive_file, bowlcore.archive_profile = real_file, real_profile
+        P.submit_backfeed = real_submit
+        P.URLS_BACKFEED_KEY = None
+        shutil.rmtree(tmp)
+    print("test_pipeline: ArchiveItem submits deduped batch outlinks to the "
+          "backfeed only when an operator has configured a real key")
+
+
 def test_archive_item_not_found_is_bad():
     tmp = tempfile.mkdtemp()
     real = bowlcore.archive_file
@@ -354,6 +395,7 @@ def main():
     test_prepare_dirs()
     test_archive_item_mixed_gated()
     test_archive_item_mixed_file_and_user()
+    test_archive_item_submits_backfeed_when_key_configured()
     test_archive_item_not_found_is_bad()
     test_setbadurls()
     test_movefiles()

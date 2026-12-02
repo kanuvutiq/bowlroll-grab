@@ -18,12 +18,18 @@ description, in comments, or in a profile's self-introduction/linked site
 are also collected (`outlinks` -- candidates for ArchiveTeam's **URLs**
 project, tracker `urls`, IA collection `archiveteam_urls` -- not the
 older, unrelated URLTeam project -- see `bowlcore.extract_outlinks()`).
-Getting them into that project is a real, documented, but manual process
-(compress the list, upload via transfer.archivete.am with an IRC-issued
-token, share the link in the URLs project's own channel -- there is no
-submission API), which this pipeline does not do by itself; this project's
-deviantart.com sibling collects outlinks the same way and doesn't submit
-them either. **Downloading** the file itself is a separate, per-file
+ArchiveTeam's real, official `*-grab` projects feed these into the URLs
+project automatically, at archive time, via a live backfeed API
+(`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`, confirmed
+directly from `deviantart-grab`/`reddit-grab`/`subscene-grab`/
+`bufftoon-grab`/`youtube-grab`'s own source) -- this pipeline implements
+the identical mechanism (`warcutil.submit_backfeed()`, wired in via
+`BR_URLS_BACKFEED_KEY`), but ships it **off by default**, because `<key>`
+is a project-and-queue-specific credential only ArchiveTeam issues once a
+project is actually registered, and this one isn't (see "Still open" /
+SUBMISSION.md). Without a key, outlinks fall back to the sidecar/WARC
+`resource` record they've always gotten. **Downloading** the file itself is
+a separate, per-file
 permission the uploader sets (`download_control`): `public` (anyone), `login`
 (any account), `permission` (the uploader's individually-approved followers
 only), or `private`/`expired`/`limited` (nobody, or nobody more).
@@ -213,6 +219,23 @@ before starting the pipeline, and never commit it anywhere:
 ```
 export BR_SESSION_COOKIE="brid=your-own-session-value-here"
 ```
+
+### Optional: live outlinks submission to ArchiveTeam's URLs project
+
+Unset by default -- outlinks stay sidecar/WARC-only. If this project is
+ever registered with ArchiveTeam and issued its own backfeed key for the
+URLs project's queue (see "Scope" above for what that key actually is and
+why a real one can't be hardcoded here), set it to turn on live,
+per-batch submission:
+
+```
+export BR_URLS_BACKFEED_KEY="urls-the-real-key-archiveteam-issued-this-project"
+```
+
+Never set this to another project's real key (e.g. deviantart-grab's own,
+visible in its public source) -- that submits this project's discovered
+outlinks into a live production queue under someone else's project
+identity, without authorization.
 
 ## Tests
 
