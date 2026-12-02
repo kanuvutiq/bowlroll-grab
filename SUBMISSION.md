@@ -212,6 +212,22 @@ copy" of the project was needed -- `bowlroll-grab` already has `pipeline.py`
 at the repository root, the layout both the Docker and non-Docker install
 paths require, so the real repository structure was used as-is.
 
+**Two real bugs found and fixed after this round of validation:**
+
+* A sibling project (`newsmth-grab`), while adding the identical
+  outlinks feature this project already had, found that `urlsplit()` can
+  raise `ValueError` ("Invalid IPv6 URL") on some real URL-shaped text
+  instead of just finding no hostname -- a previously undiscovered latent
+  crash risk in `extract_outlinks()`, present here too (just never
+  triggered by this project's own sampled real content). Fixed with a
+  `try/except`, with a regression test.
+* `fetch_comments_all` and `fetch_displayed_files_all` paginated via
+  `while True`, stopping only when the server's own `next_flag` said so
+  or a request failed -- unlike every other paginated loop in this
+  project family, which caps itself at some `max_pages` as a safety net
+  against a response that never actually terminates. Added a
+  `max_pages=2000` default to both, with a regression test for each.
+
 ## 5. Still open
 
 * **No real tracker, no channel, no project id.** §4's run proves the
