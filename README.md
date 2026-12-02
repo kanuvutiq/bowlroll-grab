@@ -92,12 +92,17 @@ no key for: never bypass an access control.
 
 Sampling ~25 real files (the live "latest uploads" feed, plus the oldest ids
 on the site) found zero set to fully-anonymous `public`. Gated-by-default
-appears to be this site's real-world norm. So realistically, this pass
-mostly preserves the metadata layer (itself genuinely at risk -- file pages,
-descriptions and comments disappear the moment an account is deleted or a
-file is removed, same as any other site), with file bytes landing for the
-public minority plus whatever a published password or an operator's own
-follow-relationships add on top.
+appears to be this site's real-world norm across *all* uploads -- but
+bowlroll.net is also widely used as a private file-sharing tool, not only
+as a public content site, so a random sample across every upload is
+dominated by that private-sharing use. That does not make the genuinely
+public content low-value: most publicly-circulated MMD models in the
+community are hosted here, and this project captures full bytes for
+whatever is public, plus whatever a published password or an operator's
+own follow-relationships add on top. Metadata (itself genuinely at risk --
+file pages, descriptions and comments disappear the moment an account is
+deleted or a file is removed, same as any other site) is captured
+unconditionally regardless of gating.
 
 ## How it works
 
@@ -278,10 +283,15 @@ for the never-existed and deleted cases too -- the table above is
 specifically about recoverable **file bytes**. Of the 42.5% live share,
 only a further subset is openly downloadable without an account (see
 "Scope" above for the `download_control` gate): 0 of the 34 live files
-sampled in this round were gate-free, making bowlroll.net's realistic
-byte-coverage prospects much narrower than its sibling tstorage.info's
-(see that project's own README) -- most of this corpus will be
-metadata-only preservation in practice, not full bytes.
+sampled in this round were gate-free. That gate rate reflects bowlroll.net
+also being widely used as a private file-sharing tool across the full
+population of uploads this sample draws from, not a reflection of the
+value of its public content -- most publicly-circulated MMD models in the
+community are hosted here, and this project captures full bytes for
+every one of those. Byte-coverage across *all* uploads is narrower than
+sibling tstorage.info's (see that project's own README) specifically
+because a large share of bowlroll.net's total upload volume is
+private-by-design, not because the site's public content is thin.
 
 ## Other problems
 

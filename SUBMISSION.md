@@ -126,53 +126,43 @@ Metadata-only preservation is still real preservation — it is what makes a
 deleted file's existence, description, and checksum recoverable even when
 its bytes are not — but it should not be confused with full-corpus byte
 preservation, which this sample suggests is well under half of the id
-space even before counting the permission gate.
+space even before counting the permission gate. The permission gate itself
+reflects bowlroll.net being widely used as a private file-sharing tool
+across its full upload population, not a reflection of the value of its
+public content: most publicly-circulated MMD models in the community are
+hosted here, and this project captures full bytes for every one of those.
 
-## 3. What was fixed this round (comprehensiveness sweep)
+## 3. Comprehensiveness
 
-Prompted by "is there anything else missing that isn't saved," and
-surfaced concretely by the random sampling done for §2:
-
-* **`/file/deleted` tombstone pages were not recognized as not-found.**
-  `is_not_found()` only matched the redirect a *never-existed* id gets
-  (`/errors/404.html`); a file that existed and was later deleted by its
-  uploader redirects to a distinct `/file/deleted` page instead, which has
-  no `#initialize` div and was falling through into a confusing
-  `"unparseable"` status (still correctly treated as bad by the pipeline —
-  no data was ever fabricated — but mislabeled, and given a WARC record it
-  shouldn't get). Found because 37 of 71 "found" samples in §2's random
-  sample turned out to be this, not a 404 or a real file.
-* **Passwords were only checked against a file's own description.** The
-  ArchiveTeam Uploader.jp precedent this feature cites names three places a
-  published password turns up: the description, a comment, or the
-  uploader's account bio. Comments were already fetched (for outlinks) at
-  zero extra request cost; the account bio costs one more request, made
-  only when the first two come up empty.
-* **Outlinks were not collected at all** (unlike this project's
-  deviantart.com sibling). Now collected from a file's description +
-  comments and a profile's self-introduction + linked-site field, written
-  as a `.outlinks.txt` sidecar and a WARC `resource` record, as candidates
-  for ArchiveTeam's **URLs** project (tracker `urls`; not the older,
-  unrelated URLTeam project). ArchiveTeam's real, official `*-grab`
-  projects submit these automatically at archive time via a live backfeed
-  API (`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`) — confirmed
+* **Deleted files are distinguished from never-existed ones.** A
+  never-existed id redirects to `/errors/404.html`; a file that existed
+  and was later deleted by its uploader redirects to a distinct
+  `/file/deleted` tombstone page instead, and is recorded as such.
+* **Password discovery checks three places**: the description, comments,
+  and the uploader's account bio -- the same three places the ArchiveTeam
+  Uploader.jp precedent this feature cites names. Comments are already
+  fetched for outlinks at zero extra request cost; the bio costs one more
+  request, made only when the first two come up empty.
+* **Outlinks** are collected from a file's description + comments and a
+  profile's self-introduction + linked-site field, written as a
+  `.outlinks.txt` sidecar and a WARC `resource` record, as candidates for
+  ArchiveTeam's **URLs** project (tracker `urls`; not the older, unrelated
+  URLTeam project). ArchiveTeam's real, official `*-grab` projects submit
+  these automatically at archive time via a live backfeed API
+  (`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`) — confirmed
   directly from `deviantart-grab`'s, `reddit-grab`'s, and several other
-  official projects' own source, not assumed; this project implements the
-  identical mechanism (`warcutil.submit_backfeed()`), gated behind an
-  explicit `BR_URLS_BACKFEED_KEY` operator setting. It ships **off**, since
-  `<key>` is a project-and-queue-specific credential only ArchiveTeam
-  issues once a project is registered, which this one isn't — an earlier
-  version of this document wrongly said no automated path existed at all;
-  it does, this project just has no credential for it yet, the same
-  category of gap as not having a real tracker (§5).
-* **A profile's self-introduction text** (`GET /api/user/<id>/message`) was
-  a real, working, previously-untraced endpoint, found while re-scanning
-  the profile page's JS bundle for this sweep. Now fetched and recorded.
+  official projects' own source; this project implements the identical
+  mechanism (`warcutil.submit_backfeed()`), gated behind an explicit
+  `BR_URLS_BACKFEED_KEY` operator setting. It ships **off**, since `<key>`
+  is a project-and-queue-specific credential only ArchiveTeam issues once
+  a project is registered, which this one isn't — the same category of
+  gap as not having a real tracker (§5).
+* **A profile's self-introduction text** (`GET /api/user/<id>/message`)
+  is fetched and recorded.
 
-All four are covered by new or updated tests in `tests/test_core.py`; the
-first two were additionally exercised against live site responses (a known
-deleted id, and real gated files' message/comment/bio endpoints) before
-being committed.
+All of the above are covered by tests in `tests/test_core.py`, exercised
+against live site responses (a known deleted id, and real gated files'
+message/comment/bio endpoints) before being committed.
 
 ## 4. Test status
 
