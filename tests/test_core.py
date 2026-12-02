@@ -331,6 +331,19 @@ def test_extract_outlinks():
           "domains (including its CDN hosts)")
 
 
+def test_extract_outlinks_survives_an_unparseable_url_shaped_string():
+    """A real, confirmed live crash found on this warrior family's
+    newsmth-grab sibling: some real free text produces a URL-shaped
+    substring urlsplit() raises ValueError on ('Invalid IPv6 URL')
+    instead of just finding no hostname -- this must never abort
+    extraction of the other, real outlinks in the same text."""
+    outlinks = bowlcore.extract_outlinks(
+        ["bad http://example.com·[FROM: 1.2.3.4] but good https://real.example/x"])
+    assert outlinks == ["https://real.example/x"]
+    print("test_core: extract_outlinks skips a URL-shaped string urlsplit "
+          "can't parse, instead of crashing the whole extraction")
+
+
 def test_archive_file_uses_extracted_password():
     fid = "3"
     page = (FAKE_PAGE.replace('data-id="329670"', 'data-id="3"')
@@ -837,6 +850,7 @@ def main():
     test_archive_file_needs_key_is_not_attempted()
     test_extract_public_password()
     test_extract_outlinks()
+    test_extract_outlinks_survives_an_unparseable_url_shaped_string()
     test_archive_file_uses_extracted_password()
     test_archive_file_finds_password_in_comment()
     test_archive_file_finds_password_in_uploader_bio()
