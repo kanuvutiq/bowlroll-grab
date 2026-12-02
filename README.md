@@ -259,6 +259,30 @@ Warrior appliance has been run against this exact repository end to end
 the live bowlroll.net site was not mocked) -- see `SUBMISSION.md` §4 for
 the full setup and result.
 
+## Corpus size: a real estimate, not a guess
+
+Methodology: a uniform-random sample of 80 file ids drawn from
+`[1, 364210]` (the live upload frontier at sampling time, per the site's
+own `/api/common-latest-files`), each fetched live and classified (see
+`SUBMISSION.md` §2 for the full breakdown):
+
+| outcome | share |
+|---|---:|
+| never existed (404) | 11.3% |
+| existed, deleted by uploader | 46.3% |
+| live, with parseable file-size metadata | 42.5% |
+
+**Estimate: ≈155,000 live files totaling ≈4.7 TB.** Metadata-only
+preservation (description, checksum, uploader) is real and unconditional
+for the never-existed and deleted cases too -- the table above is
+specifically about recoverable **file bytes**. Of the 42.5% live share,
+only a further subset is openly downloadable without an account (see
+"Scope" above for the `download_control` gate): 0 of the 34 live files
+sampled in this round were gate-free, making bowlroll.net's realistic
+byte-coverage prospects much narrower than its sibling tstorage.info's
+(see that project's own README) -- most of this corpus will be
+metadata-only preservation in practice, not full bytes.
+
 ## Other problems
 
 This hasn't gone through ArchiveTeam's review process yet -- there is no
@@ -267,4 +291,4 @@ official channel for it. Open an issue here in the meantime.
 See `SUBMISSION.md` for the short-form reviewer brief: why this project
 exists now (a same-community precedent site's recent total shutdown, and
 bowlroll.net's own operators publicly fielding "are you next" questions),
-a real sampled corpus-size estimate, and what's still open.
+the full corpus-size breakdown, and what's still open.
