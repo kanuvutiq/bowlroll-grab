@@ -499,11 +499,16 @@ def fetch_image(url, out_dir, out_name, warc, log, seen_images=None):
     return path
 
 
-def fetch_comments_all(file_id, warc, log, delay):
-    """Paginate /api/file/<id>/comments until next_flag says stop."""
+def fetch_comments_all(file_id, warc, log, delay, max_pages=2000):
+    """Paginate /api/file/<id>/comments until next_flag says stop.
+
+    max_pages is a safety cap, not an expected real limit: nothing stops a
+    buggy or adversarial response from setting next_flag forever, and
+    without a cap that would hang this one sub-item indefinitely instead
+    of just archiving what it fetched and moving on."""
     comments = []
     page = 1
-    while True:
+    while page <= max_pages:
         url = "%s/api/file/%s/comments?page=%d" % (BASE, file_id, page)
         status, body, hdrs = http_request(url)
         _record(warc, "response", url, status, body, hdrs, "application/json")
@@ -519,6 +524,9 @@ def fetch_comments_all(file_id, warc, log, delay):
         page += 1
         if delay:
             time.sleep(delay)
+    else:
+        log("  warning: comments for %s hit the %d-page safety cap"
+           % (file_id, max_pages))
     return comments
 
 
@@ -768,7 +776,7 @@ def archive_file(file_id, out_dir, warc=None, delay=0.0, log=print,
     return rec
 
 
-def fetch_displayed_files_all(user_id, r18, warc, log, delay):
+def fetch_displayed_files_all(user_id, r18, warc, log, delay, max_pages=2000):
     """Paginate /api/user/<id>/displayed-files until next_flag says stop.
 
     This -- not /api/user/<id>/latest-files, the home tab's small recent-
@@ -780,11 +788,15 @@ def fetch_displayed_files_all(user_id, r18, warc, log, delay):
     (Harmless duplication with file-id-based discovery either way: this is
     extra provenance of what the profile page itself showed, not the only
     way those files get found.)
-    """
+
+    max_pages is a safety cap, not an expected real limit: nothing stops a
+    buggy or adversarial response from setting next_flag forever, and
+    without a cap that would hang this one sub-item indefinitely instead
+    of just archiving what it fetched and moving on."""
     files = []
     page = 1
     prefix = "/r18" if r18 else ""
-    while True:
+    while page <= max_pages:
         url = "%s/api%s/user/%s/displayed-files?page=%d" % (BASE, prefix, user_id, page)
         status, body, hdrs = http_request(url)
         _record(warc, "response", url, status, body, hdrs, "application/json")
@@ -800,6 +812,9 @@ def fetch_displayed_files_all(user_id, r18, warc, log, delay):
         page += 1
         if delay:
             time.sleep(delay)
+    else:
+        log("  warning: displayed-files for %s hit the %d-page safety cap"
+           % (user_id, max_pages))
     return files
 
 

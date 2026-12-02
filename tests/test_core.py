@@ -344,6 +344,52 @@ def test_extract_outlinks_survives_an_unparseable_url_shaped_string():
           "can't parse, instead of crashing the whole extraction")
 
 
+def test_fetch_comments_all_stops_at_page_cap():
+    """A scaling safety net, not an expected real case: if a response ever
+    kept claiming next_flag forever, this must still terminate and return
+    what it has instead of hanging the whole sub-item indefinitely."""
+    calls = []
+
+    def fake_http_request(url, **kw):
+        calls.append(url)
+        page = int(url.rsplit("page=", 1)[1])
+        return 200, json.dumps({
+            "comments": [{"id": page}], "next_flag": 1}).encode("utf-8"), {}
+
+    real = bowlcore.http_request
+    bowlcore.http_request = fake_http_request
+    try:
+        comments = bowlcore.fetch_comments_all("1", None, print, 0, max_pages=3)
+    finally:
+        bowlcore.http_request = real
+    assert len(calls) == 3
+    assert len(comments) == 3
+    print("test_core: fetch_comments_all stops at its page safety cap "
+          "instead of looping forever on an always-next_flag response")
+
+
+def test_fetch_displayed_files_all_stops_at_page_cap():
+    calls = []
+
+    def fake_http_request(url, **kw):
+        calls.append(url)
+        page = int(url.rsplit("page=", 1)[1])
+        return 200, json.dumps({
+            "files": [{"id": page}], "next_flag": 1}).encode("utf-8"), {}
+
+    real = bowlcore.http_request
+    bowlcore.http_request = fake_http_request
+    try:
+        files = bowlcore.fetch_displayed_files_all(
+            "1", False, None, print, 0, max_pages=3)
+    finally:
+        bowlcore.http_request = real
+    assert len(calls) == 3
+    assert len(files) == 3
+    print("test_core: fetch_displayed_files_all stops at its page safety "
+          "cap instead of looping forever on an always-next_flag response")
+
+
 def test_archive_file_uses_extracted_password():
     fid = "3"
     page = (FAKE_PAGE.replace('data-id="329670"', 'data-id="3"')
@@ -851,6 +897,8 @@ def main():
     test_extract_public_password()
     test_extract_outlinks()
     test_extract_outlinks_survives_an_unparseable_url_shaped_string()
+    test_fetch_comments_all_stops_at_page_cap()
+    test_fetch_displayed_files_all_stops_at_page_cap()
     test_archive_file_uses_extracted_password()
     test_archive_file_finds_password_in_comment()
     test_archive_file_finds_password_in_uploader_bio()
