@@ -384,7 +384,7 @@ def test_pipeline_shape():
     ], names
     get_item_call = _TrackerTask.calls[0]
     assert get_item_call[1][0] == (
-        "https://legacy-api.arpa.li/bowlroll/multi=%d/" % P.MULTI_ITEM_SIZE
+        "https://v1.api.tracker.archiveteam.org/bowlroll/multi=%d/" % P.MULTI_ITEM_SIZE
     ), get_item_call
     print("test_pipeline: canonical stage order, /multi=%d/ tracker url"
           % P.MULTI_ITEM_SIZE)

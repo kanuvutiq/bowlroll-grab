@@ -98,7 +98,7 @@ VERSION = "20261202.04"
 USER_AGENT = bowlcore.UA
 OPERATOR = "Archive Team"
 TRACKER_ID = "bowlroll"
-TRACKER_HOST = "legacy-api.arpa.li"
+TRACKER_HOST = "v1.api.tracker.archiveteam.org"
 MULTI_ITEM_SIZE = 20   # one page+metadata fetch each; much heavier per item
                       # than a single wget request, so a smaller batch than
                       # deviantart-grab's 1000 keeps one WARC's run time sane
