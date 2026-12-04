@@ -149,7 +149,7 @@ hosted here, and this project captures full bytes for every one of those.
   ArchiveTeam's **URLs** project (tracker `urls`; not the older, unrelated
   URLTeam project). ArchiveTeam's real, official `*-grab` projects submit
   these automatically at archive time via a live backfeed API
-  (`POST https://v1.api.tracker.archiveteam.org/backfeed/legacy/<key>`) — confirmed
+  (`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`) — confirmed
   directly from `deviantart-grab`'s, `reddit-grab`'s, and several other
   official projects' own source; this project implements the identical
   mechanism (`warcutil.submit_backfeed()`), gated behind an explicit
@@ -233,7 +233,7 @@ paths require, so the real repository structure was used as-is.
 * **No real tracker, no channel, no project id.** §4's run proves the
   pipeline speaks the tracker protocol correctly end to end, not that a
   live ArchiveTeam tracker exists for this project to speak it to --
-  provisioning `v1.api.tracker.archiveteam.org/bowlroll` (or wherever a real one would
+  provisioning `legacy-api.arpa.li/bowlroll` (or wherever a real one would
   live) is an ArchiveTeam admin action. Same situation as this project's
   deviantart.com sibling: `bowlroll-items`' output is a seed file an admin
   would need to load into a real tracker queue, not something this project

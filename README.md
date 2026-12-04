@@ -20,7 +20,7 @@ project, tracker `urls`, IA collection `archiveteam_urls` -- not the
 older, unrelated URLTeam project -- see `bowlcore.extract_outlinks()`).
 ArchiveTeam's real, official `*-grab` projects feed these into the URLs
 project automatically, at archive time, via a live backfeed API
-(`POST https://v1.api.tracker.archiveteam.org/backfeed/legacy/<key>`, confirmed
+(`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`, confirmed
 directly from `deviantart-grab`/`reddit-grab`/`subscene-grab`/
 `bufftoon-grab`/`youtube-grab`'s own source) -- this pipeline implements
 the identical mechanism (`warcutil.submit_backfeed()`, wired in via
@@ -141,10 +141,11 @@ and skipped them) and are scraped too.
 Every one of those is written to the per-item WARC as a real, HTTP-framed
 `response` record paired with a `request` record (status line, headers,
 `WARC-IP-Address`, `WARC-Concurrent-To`) -- the convention every other
-ArchiveTeam/IIPC WARC follows, built on
-[`warcio`](https://github.com/webrecorder/warcio), the library ArchiveTeam's
-own Python-based pipelines (`NewsGrabber-Warrior`, `instaudio-grab`) import
-directly rather than hand-rolling record framing. `.warc.zst` (zstd, with the
+ArchiveTeam/IIPC WARC follows, written by a small, hand-rolled WARC/1.0
+writer (`warcutil.py`) with no WARC-library dependency: ArchiveTeam's own
+wiki rates `warcio` "No" for writing WARCs (long-standing data-preservation
+bugs), and `qwarc` -- AT's own rapid-archiving framework -- has been
+removing it from its writer for the same reason. `.warc.zst` (zstd, with the
 project's shared trained dictionary when available) is used when
 `zstandard` is installed; otherwise plain `.warc.gz`.
 
@@ -245,7 +246,7 @@ identity, without authorization.
 ## Tests
 
 ```
-pip install warcio zstandard
+pip install zstandard
 python3 tests/test_core.py tests/test_pipeline.py
 ```
 

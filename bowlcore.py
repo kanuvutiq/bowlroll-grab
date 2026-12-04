@@ -49,7 +49,7 @@ ArchiveTeam's URLs project (tracker `urls`, IA collection `archiveteam_urls`;
 NOT the older, unrelated URLTeam project, which only archives URL-shortener
 mappings like bit.ly). ArchiveTeam's real, official `*-grab` projects feed
 these into the URLs project automatically at archive time via a live
-backfeed API (`POST https://v1.api.tracker.archiveteam.org/backfeed/legacy/<key>`,
+backfeed API (`POST https://legacy-api.arpa.li/backfeed/legacy/<key>`,
 confirmed directly from deviantart-grab/reddit-grab/etc.'s own source, see
 warcutil.submit_backfeed's docstring) -- `pipeline.py` implements the
 identical mechanism behind an explicit, off-by-default operator setting,

@@ -212,9 +212,10 @@ def test_archive_item_mixed_gated():
         for want in ("software: " + warcutil.SOFTWARE,
                      "format: WARC File Format 1.0",
                      "operator: Archive Team",
-                     "bowlroll-dld-script-version: " + P.VERSION,
-                     "bowlroll-item: file:1 file:2",
-                     "bowlroll-item-count: 2"):
+                     "x-wget-at-project-version: " + P.VERSION,
+                     "x-wget-at-project-name: " + P.TRACKER_ID,
+                     "x-wget-at-project-item-name: file:1 file:2",
+                     "x-wget-at-project-item-count: 2"):
             assert want in fields, "missing warcinfo field: %s\nhave: %s" % (
                 want, fields)
         assert "operator: Mozilla" not in fields
@@ -384,7 +385,7 @@ def test_pipeline_shape():
     ], names
     get_item_call = _TrackerTask.calls[0]
     assert get_item_call[1][0] == (
-        "https://v1.api.tracker.archiveteam.org/bowlroll/multi=%d/" % P.MULTI_ITEM_SIZE
+        "https://legacy-api.arpa.li/bowlroll/multi=%d/" % P.MULTI_ITEM_SIZE
     ), get_item_call
     print("test_pipeline: canonical stage order, /multi=%d/ tracker url"
           % P.MULTI_ITEM_SIZE)

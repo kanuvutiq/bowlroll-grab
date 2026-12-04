@@ -98,7 +98,7 @@ VERSION = "20261202.04"
 USER_AGENT = bowlcore.UA
 OPERATOR = "Archive Team"
 TRACKER_ID = "bowlroll"
-TRACKER_HOST = "v1.api.tracker.archiveteam.org"
+TRACKER_HOST = "legacy-api.arpa.li"
 MULTI_ITEM_SIZE = 20   # one page+metadata fetch each; much heavier per item
                       # than a single wget request, so a smaller batch than
                       # deviantart-grab's 1000 keeps one WARC's run time sane
@@ -262,10 +262,11 @@ class ArchiveItem(SimpleTask):
                           extra_fields={
                               "operator": OPERATOR,
                               "http-header-user-agent": USER_AGENT,
-                              "bowlroll-dld-script-version": VERSION,
-                              "bowlroll-item":
+                              "x-wget-at-project-version": VERSION,
+                              "x-wget-at-project-name": TRACKER_ID,
+                              "x-wget-at-project-item-name":
                                   item["item_name"].replace("\0", " ")[:200],
-                              "bowlroll-item-count": str(item["item_count"]),
+                              "x-wget-at-project-item-count": str(item["item_count"]),
                               "archiver": SOFTWARE,
                           })
         started = time.time()
