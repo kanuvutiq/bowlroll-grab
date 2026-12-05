@@ -52,10 +52,16 @@ anonymous request in two narrow, specific ways:
   `DLキー： ar844775`, bare `鍵:DEC741` (no "DL" prefix), `Pass nyannyan`
   (no separator at all), `パスワード　「youmou」` (full-width space, no colon,
   bracket-quoted) are all real examples now handled, always restricted to a
-  plain ASCII token. Sampling also found this label is at least as often
-  followed by something that is NOT a usable password -- a reference to
-  find it elsewhere (another site's video description, an image, a value
-  computed from both), ordinary prose that merely mentions the word, or
+  plain ASCII token. A later round of live sampling found bowlroll also
+  draws real, substantial upload traffic from the Chinese-speaking MMD
+  community, with its own password labels -- `下载密码`/`解压密码` (download/
+  extraction password) and bare `密码` are now recognized too, found from a
+  live sample plus real, file-id-specific community reports of the exact
+  label used in specific files' own descriptions. Sampling also found this
+  label is at least as often followed by something that is NOT a usable
+  password -- a reference to find it elsewhere (another site's video
+  description, an image, a value computed from both, or a separate terms-
+  of-use section), ordinary prose that merely mentions the word, or
   explicit followers-only language -- and none of those are extracted. See
   the function's docstring for the exact real examples of each that shaped
   it, on both sides.

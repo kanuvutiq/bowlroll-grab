@@ -279,6 +279,14 @@ def test_extract_public_password():
         # literal, NO separator at all -- real live samples
         ("Pass nyannyan", "nyannyan"),
         ("パスワード　「youmou」", "youmou"),  # full-width space + bracket-quoted
+        # live sample, 2026-12 (bilingual Chinese description, English label)
+        ("预览:https://bili2233.cn/TbX3b4F\nPass:PhainonSTAR", "PhainonSTAR"),
+        # Chinese labels -- live sample (下载密码) + real file-id-specific
+        # community reports of 解压密码 (see bowlcore.py); literal forms
+        # exercised here since no live LITERAL Chinese sample was caught
+        ("配布视频：https://www.bilibili.com/video/xyz\n下载密码：mikuLove3", "mikuLove3"),
+        ("解压密码：hana2024", "hana2024"),
+        ("密码:qwe789", "qwe789"),
         # references elsewhere (must not extract)
         ("パスワードはこちらです http://www.nicovideo.jp/watch/sm29804223", None),
         ("DL鍵12桁の数字： 動画投稿日時", None),
@@ -289,6 +297,17 @@ def test_extract_public_password():
         ("https://seiga.nicovideo.jp/seiga/im11906743", None),
         ("2023年配布動画\n→https://www.nicovideo.jp/watch/sm42772675\n(PWはこちら↑)", None),
         ("the password is https://www.youtube.com/watch?v=zHbSk81z7OI", None),
+        # live sample, 2026-12: full-word "ダウンロード鍵" (not "DL鍵") pointing
+        # elsewhere, and a computed-Chinese-name-formula password (also a
+        # live sample) -- neither is extractable
+        ("【鬼滅のMMD】\nダウンロード鍵は、以下動画の説明文にて\n"
+         "https://youtu.be/QhYE9D7_QqE", None),
+        ("配布视频：https://www.bilibili.com/video/BV1Jx14zgE1N\n\n"
+         "使用规则参照文件内Readme\n\n"
+         "下载密码：模型原作者名字（全名）加改模作者名字（两个汉字）中间没有符号", None),
+        # live sample, 2026-12: the password is "noted in the terms of use"
+        # (a separate section/file), not given inline
+        ("合計16文字のパスワードは利用規約内に記載 \n2025/5/31　ver.1.00公開", None),
         # explicitly private (must not extract even with a link present)
         ("パスワードは相互フォロワー限定 http://privatter.net/p/4", None),
         # ordinary prose mentioning the word, no value at all
@@ -296,6 +315,7 @@ def test_extract_public_password():
         ("No password needed for this file.", None),
         ("#魔法少女推活中\n本家 nogi\nust授权二次配布", None),
         ("キーボードセット です", None),  # "キー" is just part of "keyboard" here
+        ("密码设置功能は未実装です", None),  # bare "密码", no colon -- ordinary prose
         # bilingual label written in reverse order must not capture the
         # second label word as if it were the value
         ("パスワード Password :\nhttps://www.youtube.com/shorts/x", None),
@@ -307,9 +327,10 @@ def test_extract_public_password():
         assert got == expected, (message, got, expected)
     print("test_core: extract_public_password finds a literal, "
           "uploader-published password in whatever real form it takes "
-          "(colon-separated, bare whitespace, bracket-quoted) and nothing "
-          "else -- not a reference elsewhere, a computed value, ordinary "
-          "prose, or a followers-only one")
+          "(colon-separated, bare whitespace, bracket-quoted, English/"
+          "Japanese/Chinese labels) and nothing else -- not a reference "
+          "elsewhere, a computed value, ordinary prose, or a followers-only "
+          "one")
 
 
 def test_extract_outlinks():

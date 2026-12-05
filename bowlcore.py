@@ -270,29 +270,61 @@ def is_not_found(status, final_url):
 #                         "Pass nyannyan"                      (NO separator at all)
 #                         "パスワード　「youmou」"              (no colon; full-width
 #                                                              space; bracket-quoted)
+#                         "Pass:PhainonSTAR"                   (live sample, 2026-12)
 #   reference (do not):  "パスワードはこちらです http://nicovideo.jp/..."
 #                         "DLパスは公開画像に記載しています" (in an image)
 #                         "DL鍵：8桁数字＝動画番号+投稿日" (computed from a
 #                         video id/date -- not extractable at all)
 #                         "(PWはこちら↑)" (points at a link just above)
 #                         "the password is https://youtube.com/..." (a link)
+#                         "ダウンロード鍵は、以下動画の説明文にて https://youtu.be/..."
+#                         (live sample, 2026-12 -- full word "ダウンロード鍵",
+#                         not the "DL鍵" abbreviation, still just a pointer)
+#                         "合計16文字のパスワードは利用規約内に記載" (live sample,
+#                         2026-12 -- points at a separate terms-of-use section)
 #   explicitly private:  "パスワードは相互フォロワー限定 http://privatter..."
 #                         (followers-only; must never be used even though a
 #                         link follows the label)
+#
+# A live sample pulled directly off the site in 2026-12 ("下载密码：模型原作者
+# 名字（全名）加改模作者名字（两个汉字）中间没有符号" -- "the download password is
+# [original author's full name] + [two characters of the editing author's
+# name], no symbol between them") surfaced a label category the first pass
+# here missed entirely: bowlroll draws real, substantial upload traffic from
+# the Chinese-speaking MMD community (that file's own description is written
+# almost entirely in Chinese), and they use their own password labels, not
+# just translated/mixed Japanese or English ones. That particular sample is
+# itself a computed value, not extractable -- same disposition as its
+# Japanese "DL鍵：8桁数字＝..." counterpart -- but it is real, direct evidence
+# that "下载密码" (download password) is a real label in real descriptions, so
+# a LITERAL one in that form needs to be caught too. A follow-up targeted
+# search for the same context (real Chinese-language discussion of specific,
+# named bowlroll/niconico file ids and the exact label seen in each one's own
+# description) turned up "解压密码" (extraction/unzip password) repeated
+# across multiple independent, file-id-specific real reports -- e.g. "bowlroll
+# 上144150...解压密码就在readme里" (file 144150's extraction password is in its
+# own readme) and "没有下载密码但是有解压密码，readme里有提示" (file 180520 has no
+# download password but does have an extraction password, hinted in the
+# readme) -- the same real-label-naming pattern as "解凍パスワード" already
+# covered for Japanese, just not yet for Chinese.
 #
 # "鍵"/"キー" bare (meaning just "key") are real, ordinary Japanese words
 # with plenty of unrelated uses, so they're only accepted here with an
 # explicit colon-like separator, not bowlroll's own looser "just whitespace"
 # form that the more specific/English labels get -- the explicit separator
-# is the signal that THIS particular "key" is being used as a label.
+# is the signal that THIS particular "key" is being used as a label. Bare
+# "密码" (just "password" in Chinese) gets the same treatment for the same
+# reason -- no live sample of a colon-less bare "密码" was found, so it is
+# not given the looser form the way bare "Pass"/"パス" are.
 # --------------------------------------------------------------------------
 PASSWORD_LABEL_RE = re.compile(
     r"[*]{0,2}(?:"
-      r"(?:Password|パスワード|パス|Pass|PW|DL\s*[キ鍵]ー?|解凍パスワード|DLパス)[*]{0,2}"
+      r"(?:Password|パスワード|パス|Pass|PW|DL\s*[キ鍵]ー?|解凍パスワード|DLパス|"
+      r"下载密码|解压密码)[*]{0,2}"
       r"(?:[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=][^\S\n]*"  # colon/equals
       r"|[^\S\n]+)"  # or just whitespace ("Pass nyannyan", no colon at all)
       r"|"
-      r"(?:鍵|キー)[*]{0,2}[^\S\n]*[:：=][^\S\n]*"  # bare "key": colon required
+      r"(?:鍵|キー|密码)[*]{0,2}[^\S\n]*[:：=][^\S\n]*"  # bare "key"/"password": colon required
     r")"
     r"[*]{0,2}[「\"'(（]?"
     # Reject a url outright, in a lookahead, BEFORE the ASCII-word capture
