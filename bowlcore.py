@@ -338,7 +338,7 @@ def is_not_found(status, final_url):
 # --------------------------------------------------------------------------
 PASSWORD_LABEL_RE = re.compile(
     r"[*]{0,2}(?:"
-      r"(?:Password|パスワード|パス|Pass|PW|p@ss|DL\s*[キ鍵]ー?|解凍パスワード|DLパス|"
+      r"(?:Password|パスワード|パス|Pass|PW|p@ss|DL\s*[キ鍵]ー?|ダウンロード鍵|解凍パスワード|DLパス|"
       r"下载密码|解压密码)[*]{0,2}"
       r"(?:[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=→][^\S\n]*"  # colon/equals/arrow
       r"|[^\S\n]+)"  # or just whitespace ("Pass nyannyan", no colon at all)
@@ -359,7 +359,13 @@ PASSWORD_LABEL_RE = re.compile(
     # to an external video, not a password) matched as one until this was
     # narrowed, because its text happens not to start with any of the
     # NOT_A_PASSWORD_RE marker words below.
-    r"([A-Za-z0-9_-]{3,30})",
+    #
+    # "/" is included despite not being a typical "password character": a
+    # live sample ("Pass:KhaslanaD/N/A") is a real literal password built
+    # from two show-title abbreviations joined with one, truncated to
+    # "KhaslanaD" without it -- the same real shape "スガゼリ/KrmNami" already
+    # established for PASSWORD_LABEL_CJK_RE, just in plain ASCII this time.
+    r"([A-Za-z0-9_/-]{3,30})",
     re.IGNORECASE)
 # A candidate immediately after the label that is actually a pointer
 # elsewhere, or ordinary descriptive prose, not a password -- only relevant
@@ -376,10 +382,34 @@ PASSWORD_LABEL_RE = re.compile(
 # satisfies the length-3 ASCII capture and isn't on the list otherwise,
 # so a real-sentence lead-in word has to be rejected on its own terms, not
 # just here/see/refer-style pointer words.
+#
+# A second live sample -- this time a real COMMENT, not the uploader's own
+# description, on a popular file: "So Were is the Pass for this One? It's
+# NOT (sm39317209)!" -- found this list still wasn't enough: a commenter
+# ASKING about the password (not the uploader stating it) hits the bare-
+# whitespace branch exactly the way "Pass nyannyan" legitimately does,
+# and "for" is an ordinary English function word, not a pointer/riddle
+# word, so it wasn't on this list either. This matters specifically because
+# `find_published_password()` checks every comment on a file, not just the
+# uploader's own text, by design (see its docstring) -- a real risk, not a
+# hypothetical one, since a wrongly-"extracted" word would get submitted to
+# bowlroll's own download-check as an incorrect guess. Common English
+# function words (articles, prepositions, conjunctions, auxiliary verbs,
+# pronouns) are added wholesale here rather than chasing individual
+# examples one at a time, since a password is essentially never one of
+# these by construction, and a sentence ABOUT a password uses them
+# constantly.
 NOT_A_PASSWORD_RE = re.compile(
     r"^(?:here|see|refer|is|are|was|not|none|no|system|unknown|hidden|"
-    r"protected|required|needed|included|same|"
+    r"protected|required|needed|included|same|given|found|located|written|"
     r"who|what|when|where|why|how|which|"
+    # common English function words -- a sentence ABOUT a password (a
+    # question, a request, a description of where to find it) is built from
+    # these; an actual password essentially never is one
+    r"a|an|the|for|and|or|but|nor|so|yet|in|on|at|to|of|by|with|from|"
+    r"this|that|these|those|it|its|you|your|i|we|they|he|she|him|her|"
+    r"them|his|their|our|my|me|us|do|does|did|has|have|had|can|could|"
+    r"will|would|should|must|may|might|shall|if|than|then|also|too|"
     # a bilingual label written in the OTHER order ("パスワード Password :")
     # must not capture the second label word as if it were the value
     r"password|pass|pw)$", re.IGNORECASE)
@@ -448,7 +478,7 @@ PRIVATE_HINT_RE = re.compile(
 _CJK_RANGE = "぀-ヿ一-龯"
 _CJK_PARTICLES = "のはがをにでと的了这那里是在有不就都也和与或把被给"
 PASSWORD_LABEL_CJK_RE = re.compile(
-    r"[*]{0,2}(?:Password|パスワード|パス|Pass|PW|p@ss|DL\s*[キ鍵]ー?|解凍パスワード|DLパス|"
+    r"[*]{0,2}(?:Password|パスワード|パス|Pass|PW|p@ss|DL\s*[キ鍵]ー?|ダウンロード鍵|解凍パスワード|DLパス|"
     r"下载密码|解压密码|鍵|キー|密码)[*]{0,2}"
     r"[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=→][^\S\n]*"
     r"[*]{0,2}[「\"'(（]?"
@@ -476,7 +506,22 @@ def extract_public_password(message):
     else. Returns the password string, or None when nothing safely
     extractable was found: a reference to another site/image/computed value,
     or explicit followers-only language anywhere in the text, are both
-    treated as "no usable password" rather than guessed at."""
+    treated as "no usable password" rather than guessed at.
+
+    Known, deliberate gap: a live sample ("Pass:Keep it Always Forever")
+    showed a real literal password can itself be a multi-word phrase with
+    spaces. This returns just the first word ("Keep") for that case -- a
+    guess that will simply fail bowlroll's own download-check, same net
+    effect as returning None, just with one wasted attempt -- rather than
+    trying to capture the whole phrase. The reason is a second, equally
+    real, far more common live sample this would collide with: "Password/
+    パスワード: osmikuv4x see readme" -- trailing commentary (not part of the
+    password) after a single-token real password. Both look identical to a
+    simple heuristic ("more word-like text follows on the same line"), and
+    getting this tradeoff wrong in the other direction -- silently
+    swallowing real trailing commentary into a wrong, longer "password" --
+    is strictly worse than the current wasted-attempt cost, so this is left
+    unhandled rather than guessed at with an unreliable heuristic."""
     if not message:
         return None
     if PRIVATE_HINT_RE.search(message):
@@ -484,6 +529,15 @@ def extract_public_password(message):
     for m in PASSWORD_LABEL_RE.finditer(message):
         candidate = m.group(1)
         if NOT_A_PASSWORD_RE.match(candidate):
+            continue
+        # A second, more general defense alongside NOT_A_PASSWORD_RE's word
+        # list: if the rest of this line is a QUESTION ("So Were is the Pass
+        # for this One?", a real comment), it's someone ASKING about the
+        # password, not the uploader stating it -- reject the whole line
+        # rather than try to list every function word a question could use.
+        line_end = message.find("\n", m.end())
+        line_tail = message[m.end():line_end if line_end != -1 else len(message)]
+        if "?" in line_tail or "？" in line_tail:
             continue
         return candidate
     # Second pass: a literal non-ASCII (username-shaped) password -- see

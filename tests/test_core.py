@@ -293,6 +293,21 @@ def test_extract_public_password():
         ("original: はるまきごはん\r\nust: スガゼリ/KrmNami\r\n\r\n"
          "PW: スガゼリ/KrmNami", "スガゼリ/KrmNami"),
         ("original: はるまきごはん\r\nust: 浅蝕帯\r\n\r\nPW: 浅蝕帯", "浅蝕帯"),
+        # literal, containing "/" -- live sample, 2026-12: two show-title
+        # abbreviations joined with one, truncated to "KhaslanaD" without
+        # "/" in the allowed charset (same real shape as "スガゼリ/KrmNami"
+        # above, in plain ASCII this time)
+        ("预览:https://b23.tv/nddQ4TU\nPass:KhaslanaD/N/A", "KhaslanaD/N/A"),
+        # a large batch of real literal "Pass:"/"Password:"/"Password："
+        # samples from one uploader's own catalog, live, 2026-12 -- plain
+        # ASCII, confirming the existing form still works at scale
+        ("预览:https://bili2233.cn/M491IlA\nPass:PhainonCityBlue",
+         "PhainonCityBlue"),
+        ("Pass:0305\n预览:https://bili2233.cn/4EKZb7M", "0305"),
+        ("Password：Phainoncatchcatch", "Phainoncatchcatch"),
+        # full-word "ダウンロード鍵" (not the "DL鍵" abbreviation) WITH a colon
+        # -- live sample, 2026-12; a literal value in this exact label form
+        ("ダウンロード鍵: abc123", "abc123"),
         # references elsewhere (must not extract)
         ("パスワードはこちらです http://www.nicovideo.jp/watch/sm29804223", None),
         ("DL鍵12桁の数字： 動画投稿日時", None),
@@ -351,6 +366,30 @@ def test_extract_public_password():
         # can't silently come back even if the "p@ss"-specific samples above
         # were ever removed
         ("鍵：ミクさんの年齢（公式設定）", None),
+        # live sample, 2026-12: a real COMMENT (not the uploader's own
+        # description) asking about the password, not stating it -- "for" is
+        # an ordinary English word, not a pointer/riddle word already on the
+        # list, so this is a genuinely distinct regression case from the
+        # "Who is..." one above (that one slips in via the colon path;
+        # this one is the bare-whitespace path "Pass nyannyan" legitimately
+        # uses). This matters because find_published_password() checks every
+        # comment on a file, not just the uploader's own text.
+        ("So Were is the Pass for this One? It's NOT (sm39317209)!", None),
+        # same root cause, constructed to exercise the function-word list
+        # directly rather than only the question-mark guard
+        ("Pass given below in the readme", None),
+        ("Password found on his twitter", None),
+        ("PW located in description", None),
+        # more real riddle samples, 2026-12, from the same "DLキー:<riddle>"
+        # convention as the ones above, all with "の" particles throughout
+        ("DLキー:「自宅でナチュラルに女装する男子」と数々のコラボ商品を発表してきた"
+         "ワンピース専門店さんの名前をアルファベット8文字(頭文字のみ大文字)で", None),
+        ("DLキー:このキャラのお父さんの名前を漢字2字で\n"
+         "https://seiga.nicovideo.jp/seiga/im7875827参照", None),
+        # a HINT about the key, not the key itself, and with no separator at
+        # all after "DLキー" (immediately followed by "ヒント", not a colon) --
+        # correctly never even reaches a label match
+        ("DLキーヒント\n\n・カタカナ4文字\n・「ボツ」\n・逆から書かないこと", None),
         # explicitly private (must not extract even with a link present)
         ("パスワードは相互フォロワー限定 http://privatter.net/p/4", None),
         # ordinary prose mentioning the word, no value at all
@@ -368,6 +407,15 @@ def test_extract_public_password():
     for message, expected in cases:
         got = bowlcore.extract_public_password(message)
         assert got == expected, (message, got, expected)
+    # Known, deliberate gap (see extract_public_password's docstring): a
+    # live sample showed a real literal password can be a multi-word phrase.
+    # This is NOT the right answer for archiving purposes (the full phrase
+    # is needed to actually unlock the file), but it's a documented,
+    # evidence-weighed tradeoff, not an oversight -- pin the current,
+    # intentional behaviour so a future change here is a deliberate choice,
+    # not an accident.
+    assert bowlcore.extract_public_password("Pass:Keep it Always Forever") \
+        == "Keep"
     print("test_core: extract_public_password finds a literal, "
           "uploader-published password in whatever real form it takes "
           "(colon-separated, bare whitespace, bracket-quoted, English/"

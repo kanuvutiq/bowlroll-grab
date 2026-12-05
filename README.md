@@ -80,8 +80,29 @@ anonymous request in two narrow, specific ways:
   a real leak that same sampling surfaced (the particle guard stops a
   candidate from continuing past a particle, but on its own would still
   accept the truncated prefix before it as if that were a complete, valid
-  token). See the function's docstring for the exact real examples of each
-  that shaped it, on all sides.
+  token). A third round of the same catalog-level sampling found a
+  genuinely important bug in the EXISTING code, not just a gap: a real
+  COMMENT on a popular file -- "So Were is the Pass for this One? It's NOT
+  (sm39317209)!" -- was being wrongly parsed as if "for" were the password,
+  because `find_published_password()` checks every comment on a file by
+  design, not just the uploader's own text, and an ordinary English
+  function word in a QUESTION about the password satisfied the same bare-
+  whitespace capture "Pass nyannyan" legitimately needs. Fixed two ways: a
+  large, principled function-word blocklist addition (articles,
+  prepositions, pronouns, auxiliary verbs -- a password is essentially never
+  one of these), plus a same-line question-mark check that rejects a whole
+  line if it's phrased as a question, which generalizes beyond any fixed
+  word list. The same round also found a password containing "/" was being
+  silently truncated (`Pass:KhaslanaD/N/A` -> `KhaslanaD`, fixed by allowing
+  "/" in the ASCII capture too) and a real, deliberately-unhandled gap: a
+  literal password CAN be a multi-word phrase with spaces
+  (`Pass:Keep it Always Forever`) -- not fixed, because the one safe-looking
+  heuristic for "more text belongs to the password" is indistinguishable
+  from the far more common "more text is just trailing commentary after a
+  single-token password" (`Password: osmikuv4x see readme`, a real sample
+  already relied on), and getting that the wrong way round is worse than
+  the current wasted-attempt cost. See the function's docstring for the
+  exact real examples of each that shaped it, on all sides.
 * **An operator's own session** (`SESSION_COOKIE` in `pipeline.py`, read
   from the `BR_SESSION_COOKIE` environment variable, unset -- i.e. fully
   anonymous -- by default): used *only* as a fallback after the anonymous
