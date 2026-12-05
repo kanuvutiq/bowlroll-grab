@@ -285,6 +285,25 @@ def is_not_found(status, final_url):
 #   explicitly private:  "パスワードは相互フォロワー限定 http://privatter..."
 #                         (followers-only; must never be used even though a
 #                         link follows the label)
+#   a RIDDLE, not a
+#   literal password
+#   (do not extract):    "pass:Who is the singer of this song？（Chinese）"
+#                         (live sample, 2026-12) -- the "password" is really
+#                         a question the downloader has to answer themselves;
+#                         same disposition as a computed value, just phrased
+#                         as a question. "Who" alone is 3 ASCII letters and
+#                         satisfies the literal-capture length/charset on its
+#                         own, so it needs its own rejection (see
+#                         NOT_A_PASSWORD_RE's who/what/when/where/why/how/
+#                         which) -- being on the "reference/computed" list
+#                         isn't enough when the giveaway word is the START of
+#                         a sentence, not a pointer word. One real uploader's
+#                         own catalog (sampled live, 2026-12) turned out to
+#                         use this convention -- always a riddle, never a
+#                         literal value, across every file of theirs sampled
+#                         -- for an entire personal "p@ss：<riddle in
+#                         Japanese>" labeling style; see PASSWORD_LABEL_CJK_RE
+#                         for why none of those extract either.
 #
 # A live sample pulled directly off the site in 2026-12 ("下载密码：模型原作者
 # 名字（全名）加改模作者名字（两个汉字）中间没有符号" -- "the download password is
@@ -319,12 +338,12 @@ def is_not_found(status, final_url):
 # --------------------------------------------------------------------------
 PASSWORD_LABEL_RE = re.compile(
     r"[*]{0,2}(?:"
-      r"(?:Password|パスワード|パス|Pass|PW|DL\s*[キ鍵]ー?|解凍パスワード|DLパス|"
+      r"(?:Password|パスワード|パス|Pass|PW|p@ss|DL\s*[キ鍵]ー?|解凍パスワード|DLパス|"
       r"下载密码|解压密码)[*]{0,2}"
-      r"(?:[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=][^\S\n]*"  # colon/equals
+      r"(?:[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=→][^\S\n]*"  # colon/equals/arrow
       r"|[^\S\n]+)"  # or just whitespace ("Pass nyannyan", no colon at all)
       r"|"
-      r"(?:鍵|キー|密码)[*]{0,2}[^\S\n]*[:：=][^\S\n]*"  # bare "key"/"password": colon required
+      r"(?:鍵|キー|密码)[*]{0,2}[^\S\n]*[:：=→][^\S\n]*"  # bare "key"/"password": separator required
     r")"
     r"[*]{0,2}[「\"'(（]?"
     # Reject a url outright, in a lookahead, BEFORE the ASCII-word capture
@@ -346,15 +365,109 @@ PASSWORD_LABEL_RE = re.compile(
 # elsewhere, or ordinary descriptive prose, not a password -- only relevant
 # for the bare-whitespace separator form, where there is no colon to signal
 # "a value follows" the way there usually is.
+#
+# A live sample ("pass:Who is the singer of this song？（Chinese）") found a
+# whole category this list missed: a RIDDLE -- the "password" is really a
+# question the downloader has to answer themselves, same disposition as a
+# puzzle/computed-value password (see PASSWORD_LABEL_CJK_RE below for the
+# non-ASCII version of the same thing), just phrased as an English question
+# this time. Unlike the bare-whitespace case the rest of this list exists
+# for, this one slips in through the COLON-separated path: "Who" alone
+# satisfies the length-3 ASCII capture and isn't on the list otherwise,
+# so a real-sentence lead-in word has to be rejected on its own terms, not
+# just here/see/refer-style pointer words.
 NOT_A_PASSWORD_RE = re.compile(
     r"^(?:here|see|refer|is|are|was|not|none|no|system|unknown|hidden|"
     r"protected|required|needed|included|same|"
+    r"who|what|when|where|why|how|which|"
     # a bilingual label written in the OTHER order ("パスワード Password :")
     # must not capture the second label word as if it were the value
     r"password|pass|pw)$", re.IGNORECASE)
 PRIVATE_HINT_RE = re.compile(
     r"フォロワー限定|相互フォロワー|限定公開|プライベート|DM(?:で|にて)|followers?[\s-]?only",
     re.IGNORECASE)
+
+# A second, narrower pass for a real pattern the ASCII-only capture above
+# cannot reach at all: a LITERAL password that is itself non-ASCII. Live
+# samples, both from the same uploader's own separate files ("PW: スガゼリ/
+# KrmNami", "PW: 浅蝕帯" -- real usernames, used directly as the password,
+# not a formula referring to one) -- confirm this is a real, deliberate
+# convention, not a one-off. It is not folded into PASSWORD_LABEL_RE above
+# because the risk that justified ASCII-only there is exactly as real here:
+# Japanese/Chinese do not space-delimit words, so a POINTER or RIDDLE
+# sentence ("the password is in the video described below"; "pw：在这首歌出现
+# 的集数里，拒绝了舞蹈特训的外星人的名字" -- a real live sample: "the name (4
+# Japanese characters) of the alien who refused dance training, in the
+# episode this song appears in") is, to a character class alone,
+# indistinguishable from a username.
+#
+# Two independent defenses, matching the two different shapes those turned
+# out to take in real samples:
+#
+# 1. A per-character guard excludes a short list of Chinese/Japanese
+#    grammatical particles (の/は/が/を/に/で/と, 的/了/这/那/里/是/在/有/不/就/
+#    都/也/和/与/或/把/被/给) from the character class itself, rather than
+#    pattern-matching whole words afterwards -- a SENTENCE needs particles to
+#    be grammatical ("在...里" = "in the ... [that]...", "...的..." =
+#    possessive), a short username/proper-noun essentially never does, and
+#    this generalizes to sentences built from words this file has never
+#    seen, not just ones on a list. Confirmed against the real riddle sample
+#    above: "在" alone (the first character) is excluded, so the match
+#    cannot even begin.
+# 2. NOT_A_PASSWORD_CJK_RE rejects a candidate containing any of a short list
+#    of words that showed up, repeatedly, across every real "pointer" sample
+#    sampled so far (both in this file and the session that preceded it) --
+#    for a terse NOUN-PHRASE pointer ("上記参照", "記載") that carries no
+#    particles at all for (1) to catch.
+#
+# Neither is an attempt at an exhaustive dictionary or a real NLP parse --
+# just the real vocabulary and grammatical shape actually observed in real
+# samples. Colon/equals/arrow is always required here -- no live sample of a
+# bare, separator-less non-ASCII value was found, so (unlike bare "Pass"/
+# "パス") it is not given that form.
+#
+# A third defense closes a leak the first two don't: the particle guard only
+# stops a candidate from CONTINUING past a particle -- it doesn't reject
+# outright having matched a shorter, truncated prefix up to that point. A
+# real sample makes the risk concrete: "p@ss：ミクさんの年齢（公式設定）" (a
+# riddle -- the password is Miku's canonical age, not literal) stops
+# correctly at "の", but without a check on what follows, "ミクさん" (truncated
+# off the front of that same sentence, not a password at all) would have
+# been accepted as if it were a complete, valid token. A trailing negative
+# lookahead rejects the whole match whenever another CJK character
+# immediately follows it, since every real literal sample is reliably
+# followed by punctuation, a bracket, whitespace, or the end of the string --
+# never more CJK text that the particle guard merely gave up on.
+#
+# "p@ss" (an obfuscated "pass", avoiding a literal "pass"/"password" string)
+# and the full-width arrow "→" as a bare separator are both real, repeated
+# conventions from one uploader's own files, sampled live -- always in front
+# of a riddle in that sampling, never a literal value, but real and
+# deliberate either way, so both forms are recognized here too (and in
+# PASSWORD_LABEL_RE above, for a literal ASCII one in that shape).
+_CJK_RANGE = "぀-ヿ一-龯"
+_CJK_PARTICLES = "のはがをにでと的了这那里是在有不就都也和与或把被给"
+PASSWORD_LABEL_CJK_RE = re.compile(
+    r"[*]{0,2}(?:Password|パスワード|パス|Pass|PW|p@ss|DL\s*[キ鍵]ー?|解凍パスワード|DLパス|"
+    r"下载密码|解压密码|鍵|キー|密码)[*]{0,2}"
+    r"[^\S\n]*[/／]?[^\S\n]*(?:パスワード)?[^\S\n]*[:：=→][^\S\n]*"
+    r"[*]{0,2}[「\"'(（]?"
+    r"(?!https?://)"
+    r"((?:(?![" + _CJK_PARTICLES + r"])[" + _CJK_RANGE + r"])"
+    r"(?:(?![" + _CJK_PARTICLES + r"])[" + _CJK_RANGE + r"A-Za-z0-9_/-]){1,19})"
+    # If a CJK character immediately follows the captured span, the particle
+    # guard above stopped mid-run rather than at a real token boundary --
+    # e.g. "ミクさんの年齢" stops at "の", but silently accepting the "ミクさん"
+    # prefix as if it were a complete, valid token would still be wrong (it's
+    # a truncated fragment of a sentence, not a username). Reject the whole
+    # match rather than leak a truncated prefix: a real username is reliably
+    # followed by punctuation, a bracket, whitespace, or the end of the
+    # string in every live sample, never more CJK text.
+    r"(?![" + _CJK_RANGE + r"])",
+    re.IGNORECASE)
+NOT_A_PASSWORD_CJK_RE = re.compile(
+    r"こちら|参照|記載|上記|下記|動画|説明|欄|以下|画像|コメント|桁|数字|名字|名前|投稿|日時"
+)
 
 
 def extract_public_password(message):
@@ -371,6 +484,15 @@ def extract_public_password(message):
     for m in PASSWORD_LABEL_RE.finditer(message):
         candidate = m.group(1)
         if NOT_A_PASSWORD_RE.match(candidate):
+            continue
+        return candidate
+    # Second pass: a literal non-ASCII (username-shaped) password -- see
+    # PASSWORD_LABEL_CJK_RE. Tried only after the ASCII pass finds nothing,
+    # so a real ASCII literal always wins when (in principle) both could
+    # match different label occurrences in the same message.
+    for m in PASSWORD_LABEL_CJK_RE.finditer(message):
+        candidate = m.group(1)
+        if NOT_A_PASSWORD_CJK_RE.search(candidate):
             continue
         return candidate
     return None

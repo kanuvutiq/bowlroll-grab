@@ -61,10 +61,27 @@ anonymous request in two narrow, specific ways:
   label is at least as often followed by something that is NOT a usable
   password -- a reference to find it elsewhere (another site's video
   description, an image, a value computed from both, or a separate terms-
-  of-use section), ordinary prose that merely mentions the word, or
-  explicit followers-only language -- and none of those are extracted. See
-  the function's docstring for the exact real examples of each that shaped
-  it, on both sides.
+  of-use section), a RIDDLE the downloader has to answer themselves ("pass:
+  Who is the singer of this song?", "p@ss：ミクさんの年齢（公式設定）" -- one
+  real uploader's entire catalog uses riddles this way, sampled live),
+  ordinary prose that merely mentions the word, or explicit followers-only
+  language -- and none of those are extracted. A deeper round of live
+  sampling (pulling a prolific uploader's full file catalog, not just the
+  site's small "latest 20" window) also found real LITERAL passwords this
+  project's ASCII-only capture couldn't reach at all: two of one uploader's
+  own files use real usernames, in Japanese/katakana, directly as the
+  password itself (`PW: スガゼリ/KrmNami`, `PW: 浅蝕帯`) -- not a formula
+  referring to one, an actual literal value. A second, narrower pass handles
+  this: a per-character guard excludes common Chinese/Japanese grammatical
+  particles from the character class itself (a SENTENCE needs particles to
+  be grammatical; a short username essentially never has any), which
+  generalizes to riddle/reference sentences built from words never seen
+  before, not just ones on a list -- plus a trailing-boundary check closing
+  a real leak that same sampling surfaced (the particle guard stops a
+  candidate from continuing past a particle, but on its own would still
+  accept the truncated prefix before it as if that were a complete, valid
+  token). See the function's docstring for the exact real examples of each
+  that shaped it, on all sides.
 * **An operator's own session** (`SESSION_COOKIE` in `pipeline.py`, read
   from the `BR_SESSION_COOKIE` environment variable, unset -- i.e. fully
   anonymous -- by default): used *only* as a fallback after the anonymous

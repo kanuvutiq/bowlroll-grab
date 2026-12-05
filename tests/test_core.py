@@ -287,6 +287,12 @@ def test_extract_public_password():
         ("配布视频：https://www.bilibili.com/video/xyz\n下载密码：mikuLove3", "mikuLove3"),
         ("解压密码：hana2024", "hana2024"),
         ("密码:qwe789", "qwe789"),
+        # literal, NON-ASCII (username-shaped) -- live samples, 2026-12, both
+        # from the same uploader's own separate files (see
+        # PASSWORD_LABEL_CJK_RE)
+        ("original: はるまきごはん\r\nust: スガゼリ/KrmNami\r\n\r\n"
+         "PW: スガゼリ/KrmNami", "スガゼリ/KrmNami"),
+        ("original: はるまきごはん\r\nust: 浅蝕帯\r\n\r\nPW: 浅蝕帯", "浅蝕帯"),
         # references elsewhere (must not extract)
         ("パスワードはこちらです http://www.nicovideo.jp/watch/sm29804223", None),
         ("DL鍵12桁の数字： 動画投稿日時", None),
@@ -308,6 +314,43 @@ def test_extract_public_password():
         # live sample, 2026-12: the password is "noted in the terms of use"
         # (a separate section/file), not given inline
         ("合計16文字のパスワードは利用規約内に記載 \n2025/5/31　ver.1.00公開", None),
+        # live sample, 2026-12: a RIDDLE, not a literal value -- "Who" alone
+        # would otherwise satisfy the plain-ASCII literal capture
+        ("please follow my rules!\npass:Who is the singer of this song？"
+         "（Chinese）", None),
+        # live sample, 2026-12: a Chinese riddle (figure out an alien's name
+        # from the episode) -- the CJK pass's particle guard (在/这/的/里 all
+        # appear) must reject this, not just the word-blacklist
+        ("pw：在这首歌出现的集数里，拒绝了舞蹈特训的外星人的名字（日语四文字）", None),
+        # live sample, 2026-12: bare "密码" pointing elsewhere, no colon
+        ("video：https://www.bilibili.com/video/BV188be6QEEw/\n\n"
+         "密码在视频简介。", None),
+        # "p@ss" label (obfuscated "pass") + full-width arrow separator --
+        # both real, repeated conventions from one uploader's own files,
+        # sampled live, 2026-12; always riddles in that uploader's own
+        # catalog, never a literal value
+        ("p@ss：ミクさんの年齢（公式設定）\nhttps://www.nicovideo.jp/watch/"
+         "sm45897823", None),
+        ("https://www.nicovideo.jp/watch/sm45954048\np@ss→ "
+         "リリアの想定年齢。ヒント約●●●歳", None),
+        ("https://www.nicovideo.jp/watch/sm45833340\np@ss："
+         "カラスバさんの英語名（すべて小文字）", None),
+        ("https://www.nicovideo.jp/watch/sm45631786\n\n"
+         "pass：カラスバさんの所属する組の名前。", None),
+        ("https://www.nicovideo.jp/watch/sm45488086\n"
+         "pass：フロイドの身長（数字3文字）", None),
+        # a literal "p@ss" IS extracted when one actually occurs (synthetic,
+        # since every live p@ss sample found was a riddle)
+        ("p@ss: miku3939", "miku3939"),
+        # regression test for a real leak this expansion found and fixed:
+        # the CJK pass's particle guard stops a candidate from CONTINUING
+        # past a particle, but without a trailing boundary check it would
+        # still accept the TRUNCATED prefix before that particle as if it
+        # were a complete, valid token ("ミクさん" out of "ミクさんの年齢") --
+        # exercised directly against an already-recognized bare label so this
+        # can't silently come back even if the "p@ss"-specific samples above
+        # were ever removed
+        ("鍵：ミクさんの年齢（公式設定）", None),
         # explicitly private (must not extract even with a link present)
         ("パスワードは相互フォロワー限定 http://privatter.net/p/4", None),
         # ordinary prose mentioning the word, no value at all
